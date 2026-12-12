@@ -224,7 +224,7 @@ def fetch_symbol(sym: str, start: date, end: date) -> pd.DataFrame | None:
         data = resp.get("data") or []
         if not data:
             break
-        rows.extend(d for d in data if d.get("series", "EQ") in ("EQ", "BE", "BZ"))
+        rows.extend(d for d in data if d.get("series", "EQ") in ("EQ", "BE", "BZ", "RR", "IV"))
         fetched += chunk
         nxt = resp.get("next_end_date")
         if not nxt or nxt < start.isoformat():

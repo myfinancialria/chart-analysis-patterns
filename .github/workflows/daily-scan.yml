@@ -32,6 +32,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v6
         with:
@@ -138,11 +140,14 @@ jobs:
             echo "No dashboard changes to commit."
           else
             git commit -m "Daily pattern scan — $(date -u +%Y-%m-%d)"
+            # main may have moved while the scan ran (e.g. a merge); only docs/ and
+            # data/ are bot-written, so replaying this commit on top is safe.
+            git pull --rebase origin main
             git push
           fi
 
       - name: Upload dashboard artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: chart-patterns-dashboard
           path: docs/
