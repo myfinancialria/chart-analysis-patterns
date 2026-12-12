@@ -63,8 +63,8 @@ Self-test the detector with no network/Fyers needed:
 ## Inputs / outputs
 
 - **Universe:** `../data/nifty500_list.csv` (Symbol + Industry)
-- **Data source (default): NSE Bhavcopy MCP** via `nse_mcp.py` — set `NSE_MCP_URL`
-  (and optional `NSE_MCP_TOKEN`) in `.env` or as a repo secret. No login, no daily
+- **Data source (default): NSE Bhavcopy MCP** via `nse_mcp.py` — NSE's public server
+  `https://mcp.nseindia.in/bhavcopy/cm/mcp` is used by default (override with `NSE_MCP_URL`). No login, no daily
   request quota. Bhavcopy prices are unadjusted, so splits/bonuses are back-adjusted
   using NSE's ex-date `prevClose`. Check connectivity with `python nse_mcp.py RELIANCE`.
 - **Fallback source: Fyers** — `--source fyers` (or `DATA_SOURCE=fyers`) with
@@ -98,8 +98,7 @@ open docs/index.html                         # view locally
 candles from the NSE MCP, runs the scan, rebuilds `docs/`, commits it back, and
 uploads the dashboard as a private build artifact.
 
-Required repo secret (Settings → Secrets → Actions): `NSE_MCP_URL`
-(optional `NSE_MCP_TOKEN`). To fall back to Fyers, set repo **variable**
+No secrets are needed for the NSE MCP (optional override: `NSE_MCP_URL`). To fall back to Fyers, set repo **variable**
 `DATA_SOURCE=fyers`; the workflow then needs `FYERS_CLIENT_ID`, `FYERS_SECRET`,
 `FYERS_REDIRECT`, `FYERS_FY_ID`, `FYERS_PIN`, `FYERS_TOTP_KEY` and mints a token
 via `auto_login.py`.

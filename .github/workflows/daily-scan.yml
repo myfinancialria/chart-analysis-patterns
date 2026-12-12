@@ -43,16 +43,6 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      - name: Validate NSE MCP endpoint
-        if: env.DATA_SOURCE == 'nse_mcp'
-        env:
-          NSE_MCP_URL: ${{ secrets.NSE_MCP_URL }}
-        run: |
-          if [ -z "${NSE_MCP_URL:-}" ]; then
-            echo "::error title=Missing GitHub secret::NSE_MCP_URL is not configured"
-            exit 1
-          fi
-
       - name: Validate required Fyers secrets
         if: env.DATA_SOURCE == 'fyers'
         env:

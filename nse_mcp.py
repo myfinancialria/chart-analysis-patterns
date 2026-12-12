@@ -13,7 +13,8 @@ serves NSE bhavcopy straight from an in-memory cache, so there is no token,
 no login, and no daily request quota to manage.
 
 Config (env / .env / GitHub secret):
-    NSE_MCP_URL        full MCP endpoint, e.g. https://<host>/mcp   (required)
+    NSE_MCP_URL        MCP endpoint; defaults to NSE's public bhavcopy server
+                       https://mcp.nseindia.in/bhavcopy/cm/mcp (no auth needed)
     NSE_MCP_TOKEN      optional bearer token, if the server ever needs one
     NSE_MCP_WORKERS    parallel symbol fetches (default 6)
 
@@ -39,6 +40,7 @@ import requests
 PROTOCOL_VERSION = "2025-06-18"
 HISTORY_TOOL = "get_stock_history"
 MAX_MONTHS_PER_CALL = 3          # server cap per get_stock_history call
+DEFAULT_URL = "https://mcp.nseindia.in/bhavcopy/cm/mcp"   # NSE's official public MCP
 CA_THRESHOLD = 0.03              # >3% gap between prevClose and last close = corporate action
 
 
@@ -152,10 +154,7 @@ _local = threading.local()
 def _client() -> McpClient:
     c = getattr(_local, "client", None)
     if c is None:
-        url = os.getenv("NSE_MCP_URL", "").strip()
-        if not url:
-            sys.exit("NSE_MCP_URL is not set — add the Nseindia MCP endpoint to .env "
-                     "or as a GitHub Actions secret.")
+        url = os.getenv("NSE_MCP_URL", "").strip() or DEFAULT_URL
         c = McpClient(url, os.getenv("NSE_MCP_TOKEN") or None)
         _local.client = c
     return c
@@ -234,7 +233,8 @@ def fetch_history(symbols: list[str], days: int) -> pd.DataFrame:
     try:
         _client()
     except Exception as exc:
-        sys.exit(f"Could not connect to NSE MCP at {os.getenv('NSE_MCP_URL')!r}: {exc}")
+        sys.exit(f"Could not connect to NSE MCP at "
+                 f"{os.getenv('NSE_MCP_URL') or DEFAULT_URL!r}: {exc}")
 
     frames, failed, reasons = [], [], []
     with ThreadPoolExecutor(max_workers=workers) as pool:
