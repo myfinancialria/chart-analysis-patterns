@@ -31,9 +31,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip
@@ -86,7 +86,7 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           AI_PROVIDER_ORDER: ${{ vars.AI_PROVIDER_ORDER }}
-        run: python scan.py --site --writeups --min-conf 0.50 --high-conf 0.60 --med-conf 0.55
+        run: python scan.py --site --writeups --refresh-universe --min-conf 0.50 --high-conf 0.60 --med-conf 0.55
 
       - name: Validate dashboard output
         run: |
@@ -133,7 +133,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A docs
+          git add -A docs data
           if git diff --cached --quiet; then
             echo "No dashboard changes to commit."
           else
@@ -142,7 +142,7 @@ jobs:
           fi
 
       - name: Upload dashboard artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: chart-patterns-dashboard
           path: docs/

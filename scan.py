@@ -63,17 +63,41 @@ TOKEN_PATH = _first_existing(HERE / "access_token.txt", ROOT / "access_token.txt
 
 
 # ---------------- data ----------------
-def load_universe() -> pd.DataFrame:
-    if not LIST_PATH.exists():
-        print("Symbol list missing — fetching NIFTY 500 list from NSE…")
-        import io
-        import requests
-        r = requests.get(
-            "https://archives.nseindia.com/content/indices/ind_nifty500list.csv",
-            headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
-        r.raise_for_status()
-        LIST_PATH.parent.mkdir(parents=True, exist_ok=True)
-        pd.read_csv(io.StringIO(r.text)).to_csv(LIST_PATH, index=False)
+NIFTY500_URLS = (
+    "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
+    "https://archives.nseindia.com/content/indices/ind_nifty500list.csv",
+    "https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv",
+)
+
+
+def refresh_universe() -> bool:
+    """Best-effort download of the current NIFTY 500 constituents. Keeps the bundled
+    copy if every source fails or returns something that doesn't look like the list."""
+    import io
+    import requests
+    for url in NIFTY500_URLS:
+        try:
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0",
+                                           "Accept": "text/csv,*/*"}, timeout=20)
+            r.raise_for_status()
+            df = pd.read_csv(io.StringIO(r.text))
+            df.columns = [c.strip() for c in df.columns]
+            if {"Symbol", "Industry"} <= set(df.columns) and len(df) >= 450:
+                LIST_PATH.parent.mkdir(parents=True, exist_ok=True)
+                df.to_csv(LIST_PATH, index=False)
+                print(f"NIFTY 500 list refreshed from {url} ({len(df)} symbols)")
+                return True
+        except Exception as exc:
+            print(f"  NIFTY 500 list fetch failed ({url}): {type(exc).__name__}")
+    print("  keeping the bundled NIFTY 500 list")
+    return False
+
+
+def load_universe(refresh: bool = False) -> pd.DataFrame:
+    if refresh or not LIST_PATH.exists():
+        ok = refresh_universe()
+        if not ok and not LIST_PATH.exists():
+            sys.exit("No NIFTY 500 list available (download failed and none bundled).")
     n500 = pd.read_csv(LIST_PATH)
     n500.columns = [c.strip() for c in n500.columns]
     return n500[["Symbol", "Industry"]].dropna().drop_duplicates("Symbol")
@@ -197,8 +221,20 @@ def get_candles(symbols: list[str], days: int, use_cache: bool,
 
 
 # ---------------- scan ----------------
+STALE_DAYS = 10  # a symbol whose last bar lags the market by more than this is skipped
+
+
 def run_scan(df: pd.DataFrame, sectors: dict, args) -> pd.DataFrame:
     results = []
+    # Drop delisted / suspended names (e.g. merged companies still in an old index
+    # list): their last bar is weeks older than everyone else's.
+    latest = pd.to_datetime(df["date"]).max()
+    last_bar = pd.to_datetime(df.groupby("symbol")["date"].max())
+    stale = last_bar[last_bar < latest - pd.Timedelta(days=STALE_DAYS)].index
+    if len(stale):
+        print(f"Skipping {len(stale)} symbols with no recent trades: "
+              f"{', '.join(map(str, stale[:10]))}{' …' if len(stale) > 10 else ''}")
+        df = df[~df["symbol"].isin(stale)]
     for sym, g in df.groupby("symbol", sort=False):
         g = g.sort_values("date")
         if len(g) < 60:
@@ -364,6 +400,8 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0, help="cap symbols (smoke test)")
     ap.add_argument("--min-conf", type=float, default=0.50, help="detection confidence floor")
     ap.add_argument("--cache", action="store_true", help="reuse today's cached candles")
+    ap.add_argument("--refresh-universe", action="store_true",
+                    help="re-download the NIFTY 500 constituents before scanning")
     ap.add_argument("--no-charts", action="store_true")
     ap.add_argument("--charts", type=int, default=12, help="how many setups to chart")
     ap.add_argument("--slack", action="store_true", help="post digest to Slack")
@@ -380,7 +418,7 @@ def main() -> int:
     ap.add_argument("--writeups", action="store_true", help="generate LLM write-ups for surfaced setups")
     args = ap.parse_args()
 
-    uni = load_universe()
+    uni = load_universe(refresh=args.refresh_universe)
     sectors = dict(zip(uni["Symbol"], uni["Industry"]))
     symbols = uni["Symbol"].tolist()
     if args.limit:
