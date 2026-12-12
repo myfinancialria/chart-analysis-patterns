@@ -50,6 +50,9 @@ h2.cat span{font-size:12px;color:var(--mut);font-weight:500}
 .row1{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .sym{font-weight:700;font-size:16px}
 .badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;color:#fff}
+.conv{font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;margin-left:4px;
+  border:1px solid currentColor}
+.conv.High{color:#15803d;background:#dcfce7}.conv.Medium{color:#b45309;background:#fef3c7}
 .pat{color:var(--mut);font-size:12.5px;margin:3px 0 8px}
 .stats{display:flex;gap:14px;font-size:12px;color:var(--mut);flex-wrap:wrap}
 .stats b{color:var(--fg)}
@@ -82,7 +85,7 @@ footer{max-width:1320px;margin:0 auto;padding:22px 20px 60px;color:var(--mut);
     <span class="dim">· built <span id="built"></span></span></div>
   <div class="chips">
     <span class="chip go">✅ Tradeable now<b id="tcount"></b></span>
-    <span class="chip hot">⚡ Fresh breakouts<b id="bocount"></b></span><span class="chip">Trendline breakout (down-line)<b>1</b></span><span class="chip">Resistance breakout<b>1</b></span><span class="chip">Rising wedge<b>1</b></span></div>
+    <span class="chip hot">⚡ Fresh breakouts<b id="bocount"></b></span><span class="chip">Trendline breakout (down-line)<b>1</b></span><span class="chip">Range breakout (up)<b>1</b></span><span class="chip">Resistance breakout<b>1</b></span><span class="chip">Rising wedge<b>1</b></span><span class="chip">Falling wedge<b>1</b></span></div>
   <div class="rlinks">
     <a href="backtest/" target="_blank" rel="noopener">🎯 10-year backtest &amp; results ↗</a>
     <a href="backtest/report_trade_backtest.html" target="_blank" rel="noopener">📈 Trade-system report ↗</a>
@@ -100,6 +103,8 @@ footer{max-width:1320px;margin:0 auto;padding:22px 20px 60px;color:var(--mut);
   <select id="fstate"><option value="">Any state</option>
     <option value="Breakout">Breakout</option><option value="Breakdown">Breakdown</option>
     <option value="Forming">Forming</option><option value="Testing">Testing</option></select>
+  <select id="fconv" title="Conviction"><option value="">Any conviction</option>
+    <option value="High">High conviction</option><option value="Medium">Medium conviction</option></select>
   <select id="fverdict"><option value="">Any verdict</option>
     <option value="Tradeable">Tradeable</option><option value="Watch">Watch</option>
     <option value="Avoid longs">Avoid longs</option><option value="No trade yet">No trade yet</option></select>
@@ -124,7 +129,7 @@ footer{max-width:1320px;margin:0 auto;padding:22px 20px 60px;color:var(--mut);
   fail often; always do your own research and manage risk. Source: NSE bhavcopy daily candles (split/bonus adjusted).
 </footer>
 <script>
-const M = {"as_of": "2026-12-11", "built": "13 Dec 2026, 02:48 IST", "total": 3, "breakouts": 2, "tradeable": 0, "new_today": 3, "new_week": 3, "counts": {"Trendline breakout (down-line)": 1, "Resistance breakout": 1, "Rising wedge": 1}, "rows": [{"symbol": "KPITTECH", "sector": "Information Technology", "category": "Trendline", "state": "Breakout", "name": "Trendline breakout (down-line)", "bias": "Bullish", "confidence": 0.7, "close": 558.5, "to_upper": -6.2, "to_lower": null, "vol_contraction": null, "vol_surge": 2.63, "volume": 1365710, "vol_avg": 2169736, "window": 90, "chart": "charts/KPITTECH.png", "color": "#16a34a", "verdict": "Watch", "note": "Breakout underway but volume is only moderate \u2014 wait for a decisive close above the level before committing.", "vcolor": "#d97706", "ai_note": null, "new_today": true, "new_week": true, "first_seen": "2026-12-11"}, {"symbol": "HCLTECH", "sector": "Information Technology", "category": "Level", "state": "Breakout", "name": "Resistance breakout", "bias": "Bullish", "confidence": 0.67, "close": 1536.1, "to_upper": -4.4, "to_lower": null, "vol_contraction": null, "vol_surge": 1.52, "volume": 2407703, "vol_avg": 3769199, "window": 130, "chart": "charts/HCLTECH.png", "color": "#16a34a", "verdict": "Watch", "note": "Breakout underway but volume is only moderate \u2014 wait for a decisive close above the level before committing.", "vcolor": "#d97706", "ai_note": null, "new_today": true, "new_week": true, "first_seen": "2026-12-11"}, {"symbol": "SHYAMMETL", "sector": "Capital Goods", "category": "Pattern", "state": "Forming", "name": "Rising wedge", "bias": "Bearish", "confidence": 0.69, "close": 1350.3, "to_upper": 7.2, "to_lower": 0.5, "vol_contraction": 0.47, "vol_surge": null, "volume": 230426, "vol_avg": 263158, "window": 60, "chart": "charts/SHYAMMETL.png", "color": "#dc2626", "verdict": "No trade yet", "note": "Weak pattern still forming \u2014 avoid. A breakdown would confirm more downside; there is no long setup here.", "vcolor": "#64748b", "ai_note": null, "new_today": true, "new_week": true, "first_seen": "2026-12-11"}], "dates": ["2026-12-11", "2026-12-07", "2026-12-04", "2026-12-03", "2026-12-02", "2026-11-27", "2026-10-26", "2026-10-23", "2026-10-22", "2026-10-21", "2026-10-19", "2026-10-16", "2026-10-15", "2026-10-14", "2026-10-13", "2026-10-12", "2026-10-09", "2026-10-08", "2026-10-07", "2026-10-06", "2026-10-01", "2026-09-30", "2026-09-29", "2026-09-28", "2026-09-25", "2026-09-24", "2026-09-23", "2026-09-22", "2026-09-21", "2026-09-18", "2026-09-17", "2026-09-16", "2026-09-15", "2026-09-11", "2026-09-10", "2026-09-09", "2026-09-08", "2026-09-07", "2026-09-04", "2026-09-03", "2026-09-02", "2026-09-01", "2026-08-31", "2026-08-28", "2026-08-27", "2026-08-26", "2026-08-25", "2026-08-24", "2026-08-21", "2026-08-20", "2026-08-19", "2026-08-18", "2026-08-17", "2026-08-14", "2026-08-12", "2026-08-11", "2026-08-10", "2026-08-07", "2026-08-06", "2026-08-05", "2026-08-04", "2026-08-03", "2026-07-31", "2026-07-30", "2026-07-29", "2026-07-28", "2026-07-27", "2026-07-24", "2026-07-23", "2026-07-22", "2026-07-06"]};
+const M = {"as_of": "2026-12-11", "built": "13 Dec 2026, 03:25 IST", "total": 5, "breakouts": 3, "tradeable": 0, "high_conviction": 5, "medium_conviction": 0, "new_today": 5, "new_week": 5, "counts": {"Trendline breakout (down-line)": 1, "Range breakout (up)": 1, "Resistance breakout": 1, "Rising wedge": 1, "Falling wedge": 1}, "rows": [{"symbol": "KPITTECH", "sector": "Information Technology", "category": "Trendline", "state": "Breakout", "name": "Trendline breakout (down-line)", "bias": "Bullish", "confidence": 0.7, "close": 558.5, "to_upper": -6.2, "to_lower": null, "vol_contraction": null, "vol_surge": 2.63, "volume": 1365710, "vol_avg": 2169736, "window": 90, "chart": "charts/KPITTECH.png", "color": "#16a34a", "conviction": "High", "verdict": "Watch", "note": "Breakout underway but volume is only moderate \u2014 wait for a decisive close above the level before committing.", "vcolor": "#d97706", "ai_note": null, "new_today": true, "new_week": true, "first_seen": "2026-12-11"}, {"symbol": "PRIVISCL", "sector": "Chemicals", "category": "Range", "state": "Breakout", "name": "Range breakout (up)", "bias": "Bullish", "confidence": 0.7, "close": 3876.9, "to_upper": -2.4, "to_lower": 19.8, "vol_contraction": null, "vol_surge": 1.44, "volume": 58657, "vol_avg": 116509, "window": 130, "chart": "charts/PRIVISCL.png", "color": "#16a34a", "conviction": "High", "verdict": "Watch", "note": "Breakout underway but volume is only moderate \u2014 wait for a decisive close above the level before committing.", "vcolor": "#d97706", "ai_note": null, "new_today": true, "new_week": true, "first_seen": "2026-12-11"}, {"symbol": "HCLTECH", "sector": "Information Technology", "category": "Level", "state": "Breakout", "name": "Resistance breakout", "bias": "Bullish", "confidence": 0.67, "close": 1536.1, "to_upper": -4.4, "to_lower": null, "vol_contraction": null, "vol_surge": 1.52, "volume": 2407703, "vol_avg": 3769199, "window": 130, "chart": "charts/HCLTECH.png", "color": "#16a34a", "conviction": "High", "verdict": "Watch", "note": "Breakout underway but volume is only moderate \u2014 wait for a decisive close above the level before committing.", "vcolor": "#d97706", "ai_note": null, "new_today": true, "new_week": true, "first_seen": "2026-12-11"}, {"symbol": "SHYAMMETL", "sector": "Capital Goods", "category": "Pattern", "state": "Forming", "name": "Rising wedge", "bias": "Bearish", "confidence": 0.69, "close": 1350.3, "to_upper": 7.2, "to_lower": 0.5, "vol_contraction": 0.47, "vol_surge": null, "volume": 230426, "vol_avg": 263158, "window": 60, "chart": "charts/SHYAMMETL.png", "color": "#dc2626", "conviction": "High", "verdict": "No trade yet", "note": "Weak pattern still forming \u2014 avoid. A breakdown would confirm more downside; there is no long setup here.", "vcolor": "#64748b", "ai_note": null, "new_today": true, "new_week": true, "first_seen": "2026-12-11"}, {"symbol": "SHRIPISTON", "sector": "Automobile and Auto Components", "category": "Pattern", "state": "Forming", "name": "Falling wedge", "bias": "Bullish", "confidence": 0.61, "close": 4337.9, "to_upper": -2.1, "to_lower": 8.4, "vol_contraction": 0.71, "vol_surge": null, "volume": 220210, "vol_avg": 64148, "window": 60, "chart": "charts/SHRIPISTON.png", "color": "#16a34a", "conviction": "High", "verdict": "No trade yet", "note": "Constructive pattern still forming \u2014 not actionable. Wait for an upside breakout with a volume surge before considering a long.", "vcolor": "#64748b", "ai_note": null, "new_today": true, "new_week": true, "first_seen": "2026-12-11"}], "dates": ["2026-12-11", "2026-12-07", "2026-12-04", "2026-12-03", "2026-12-02", "2026-11-27", "2026-10-26", "2026-10-23", "2026-10-22", "2026-10-21", "2026-10-19", "2026-10-16", "2026-10-15", "2026-10-14", "2026-10-13", "2026-10-12", "2026-10-09", "2026-10-08", "2026-10-07", "2026-10-06", "2026-10-01", "2026-09-30", "2026-09-29", "2026-09-28", "2026-09-25", "2026-09-24", "2026-09-23", "2026-09-22", "2026-09-21", "2026-09-18", "2026-09-17", "2026-09-16", "2026-09-15", "2026-09-11", "2026-09-10", "2026-09-09", "2026-09-08", "2026-09-07", "2026-09-04", "2026-09-03", "2026-09-02", "2026-09-01", "2026-08-31", "2026-08-28", "2026-08-27", "2026-08-26", "2026-08-25", "2026-08-24", "2026-08-21", "2026-08-20", "2026-08-19", "2026-08-18", "2026-08-17", "2026-08-14", "2026-08-12", "2026-08-11", "2026-08-10", "2026-08-07", "2026-08-06", "2026-08-05", "2026-08-04", "2026-08-03", "2026-07-31", "2026-07-30", "2026-07-29", "2026-07-28", "2026-07-27", "2026-07-24", "2026-07-23", "2026-07-22", "2026-07-06"]};
 const CATS = [["Pattern", "Chart Patterns"], ["Level", "Support / Resistance"], ["Range", "Ranges"], ["Trendline", "Trendlines"]];
 const SCREENER = "https://www.screener.in/company/";
 document.getElementById('built').textContent = M.built;
@@ -188,13 +193,14 @@ function card(r){
     : '';
   const ai = r.ai_note
     ? `<div class="ainote"><span class="ailbl">🤖 AI read</span>${mdLite(r.ai_note)}</div>` : '';
+  const conv = r.conviction ? `<span class="conv ${r.conviction}">${r.conviction}</span>` : '';
   const nb = r.new_today ? '<span class="badge-new" title="first appeared today">⭐ NEW</span>'
     : (r.new_week ? '<span class="badge-new wk" title="first appeared this week">🆕 wk</span>' : '');
   return `<div class="card ${isBrk(r)?'brk':''}">
     <img loading="lazy" src="${BASE}${r.chart}" alt="${r.symbol} ${r.name}">
     <div class="meta">
       <div class="row1">${sym}
-        <span class="badge" style="background:${r.color}">${r.bias}</span>${nb}</div>
+        <span class="badge" style="background:${r.color}">${r.bias}</span>${conv}${nb}</div>
       <div class="pat">${r.name}${tag} · <span class="dim">${r.sector}</span></div>
       <div class="stats">
         <span>₹<b>${r.close.toLocaleString('en-IN')}</b></span>
@@ -227,8 +233,9 @@ function render(){
   const p=fp.value, b=fb.value, s=document.getElementById('sort').value;
   const st=document.getElementById('fstate').value;
   const vd=document.getElementById('fverdict').value;
+  const cv=document.getElementById('fconv').value;
   let rows=CUR.filter(r=>(!p||r.name===p)&&(!b||r.bias===b)&&
-    (!st||r.state===st)&&(!vd||r.verdict===vd)&&
+    (!st||r.state===st)&&(!vd||r.verdict===vd)&&(!cv||r.conviction===cv)&&
     (NF===''||(NF==='today'&&r.new_today)||(NF==='week'&&r.new_week))&&
     (!q||r.symbol.toLowerCase().includes(q)||(r.sector||'').toLowerCase().includes(q)));
   const key=r=> r[s]==null ? -Infinity : r[s];
@@ -243,7 +250,7 @@ function render(){
   }
   cats.innerHTML = html || '<p class="empty">No signals match your filters.</p>';
 }
-['q','fstate','fverdict','fpat','fbias','sort'].forEach(id=>
+['q','fstate','fconv','fverdict','fpat','fbias','sort'].forEach(id=>
   document.getElementById(id).addEventListener('input',render));
 document.querySelectorAll('.ftab').forEach(btn=>btn.addEventListener('click',()=>{
   NF=btn.dataset.nf;
