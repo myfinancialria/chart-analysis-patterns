@@ -481,7 +481,7 @@ footer{{max-width:1320px;margin:0 auto;padding:22px 20px 60px;color:var(--mut);
   by a language model from the scan's own numbers) are automated, descriptive
   observations about setup readiness, not personalised advice. Prepared by a person who is
   <b>not</b> a SEBI-registered Research Analyst or Investment Adviser. Chart patterns
-  fail often; always do your own research and manage risk. Source: Fyers daily candles.
+  fail often; always do your own research and manage risk. Source: NSE bhavcopy daily candles (split/bonus adjusted).
 </footer>
 <script>
 const M = {data_json};
