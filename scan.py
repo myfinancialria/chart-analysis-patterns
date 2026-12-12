@@ -1,7 +1,8 @@
 """
 Daily EOD chart-pattern scanner for the NIFTY 500.
 
-Fetches ~1 year of daily candles from Fyers (cached per day), runs the
+Fetches ~1 year of daily candles from the NSE Bhavcopy MCP (cached per day;
+Fyers kept as a fallback via --source fyers), runs the
 channel / triangle / wedge detector in detect.py over every stock, writes a
 ranked CSV, draws annotated charts for the strongest setups, and (optionally)
 posts an internal Slack digest.
@@ -78,8 +79,9 @@ def load_universe() -> pd.DataFrame:
     return n500[["Symbol", "Industry"]].dropna().drop_duplicates("Symbol")
 
 
-def fetch_history(symbols: list[str], days: int) -> pd.DataFrame:
-    """Pull daily OHLCV for each symbol from Fyers. Long-format DataFrame."""
+def fetch_history_fyers(symbols: list[str], days: int) -> pd.DataFrame:
+    """Pull daily OHLCV for each symbol from Fyers. Long-format DataFrame.
+    Fallback source only: the Standard plan caps an app at 5,000 requests/day."""
     from fyers_apiv3 import fyersModel
 
     client_id = os.getenv("FYERS_CLIENT_ID")
@@ -172,14 +174,23 @@ def fetch_history(symbols: list[str], days: int) -> pd.DataFrame:
     return pd.concat(rows, ignore_index=True)
 
 
-def get_candles(symbols: list[str], days: int, use_cache: bool) -> pd.DataFrame:
+def fetch_history(symbols: list[str], days: int, source: str = "nse_mcp") -> pd.DataFrame:
+    if source == "fyers":
+        return fetch_history_fyers(symbols, days)
+    import nse_mcp
+    return nse_mcp.fetch_history(symbols, days)
+
+
+def get_candles(symbols: list[str], days: int, use_cache: bool,
+                source: str = "nse_mcp") -> pd.DataFrame:
     cache_file = CACHE_DIR / f"ohlcv_{date.today():%Y%m%d}.csv"
     if use_cache and cache_file.exists():
         print(f"Using cached candles: {cache_file.name}")
         df = pd.read_csv(cache_file)
         return df[df["symbol"].isin(symbols)]
-    print(f"Fetching {days}d daily candles for {len(symbols)} symbols from Fyers…")
-    df = fetch_history(symbols, days)
+    label = "NSE MCP" if source == "nse_mcp" else "Fyers"
+    print(f"Fetching {days}d daily candles for {len(symbols)} symbols from {label}…")
+    df = fetch_history(symbols, days, source)
     df.to_csv(cache_file, index=False)
     print(f"Cached -> {cache_file}")
     return df
@@ -313,7 +324,10 @@ def draw_montage(df: pd.DataFrame, candles: pd.DataFrame, top_n: int) -> Path | 
 # ---------------- main ----------------
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--days", type=int, default=365, help="calendar days of history (Fyers max ~365)")
+    ap.add_argument("--days", type=int, default=365, help="calendar days of history")
+    ap.add_argument("--source", choices=["nse_mcp", "fyers"],
+                    default=os.getenv("DATA_SOURCE", "nse_mcp"),
+                    help="candle source (default: NSE MCP; env DATA_SOURCE overrides)")
     ap.add_argument("--limit", type=int, default=0, help="cap symbols (smoke test)")
     ap.add_argument("--min-conf", type=float, default=0.50, help="detection confidence floor")
     ap.add_argument("--cache", action="store_true", help="reuse today's cached candles")
@@ -336,7 +350,7 @@ def main() -> int:
     if args.limit:
         symbols = symbols[:args.limit]
 
-    candles = get_candles(symbols, args.days, args.cache)
+    candles = get_candles(symbols, args.days, args.cache, args.source)
     print(f"Loaded {len(candles):,} candle rows for {candles['symbol'].nunique()} symbols")
 
     out = run_scan(candles, sectors, args)

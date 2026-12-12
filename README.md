@@ -63,8 +63,13 @@ Self-test the detector with no network/Fyers needed:
 ## Inputs / outputs
 
 - **Universe:** `../data/nifty500_list.csv` (Symbol + Industry)
-- **Auth:** `../access_token.txt` + `FYERS_CLIENT_ID` (same as the rest of fyers-bot)
-- **Candles cache:** `cache/ohlcv_YYYYMMDD.csv` (one Fyers pull per day; `--cache` reuses it)
+- **Data source (default): NSE Bhavcopy MCP** via `nse_mcp.py` — set `NSE_MCP_URL`
+  (and optional `NSE_MCP_TOKEN`) in `.env` or as a repo secret. No login, no daily
+  request quota. Bhavcopy prices are unadjusted, so splits/bonuses are back-adjusted
+  using NSE's ex-date `prevClose`. Check connectivity with `python nse_mcp.py RELIANCE`.
+- **Fallback source: Fyers** — `--source fyers` (or `DATA_SOURCE=fyers`) with
+  `../access_token.txt` + `FYERS_CLIENT_ID`. Note the Standard plan's 5,000 requests/day cap.
+- **Candles cache:** `cache/ohlcv_YYYYMMDD.csv` (one pull per day; `--cache` reuses it)
 - **Results:** `output/patterns_YYYYMMDD.csv` + `output/patterns_latest.csv`
 - **Charts:** `output/patterns_montage.png`
 - **Slack:** `SLACK_BOT_TOKEN` + `SLACK_CHANNEL` (uploads montage) or `SLACK_WEBHOOK_URL` (text)
@@ -89,12 +94,15 @@ open docs/index.html                         # view locally
 
 ### Cloud refresh (GitHub Actions)
 
-`.github/workflows/daily-scan.yml` runs every weekday at **19:00 IST**: it mints a
-fresh Fyers token from repo secrets (via `auto_login.py`), runs the scan, rebuilds
-`docs/`, commits it back, and uploads the dashboard as a private build artifact.
+`.github/workflows/daily-scan.yml` runs every weekday at **19:00 IST**: it pulls
+candles from the NSE MCP, runs the scan, rebuilds `docs/`, commits it back, and
+uploads the dashboard as a private build artifact.
 
-Required repo secrets (Settings → Secrets → Actions): `FYERS_CLIENT_ID`,
-`FYERS_SECRET`, `FYERS_REDIRECT`, `FYERS_FY_ID`, `FYERS_PIN`, `FYERS_TOTP_KEY`.
+Required repo secret (Settings → Secrets → Actions): `NSE_MCP_URL`
+(optional `NSE_MCP_TOKEN`). To fall back to Fyers, set repo **variable**
+`DATA_SOURCE=fyers`; the workflow then needs `FYERS_CLIENT_ID`, `FYERS_SECRET`,
+`FYERS_REDIRECT`, `FYERS_FY_ID`, `FYERS_PIN`, `FYERS_TOTP_KEY` and mints a token
+via `auto_login.py`.
 
 **Viewing privately.** The repo is private and the site is marked `noindex`. On a
 personal GitHub plan, Pages from a private repo would be *public*, so Pages is left
