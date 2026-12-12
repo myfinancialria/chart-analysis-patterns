@@ -16,7 +16,8 @@ Config (env / .env / GitHub secret):
     NSE_MCP_URL        MCP endpoint; defaults to NSE's public bhavcopy server
                        https://mcp.nseindia.in/bhavcopy/cm/mcp (no auth needed)
     NSE_MCP_TOKEN      optional bearer token, if the server ever needs one
-    NSE_MCP_WORKERS    parallel symbol fetches (default 6)
+    NSE_MCP_WORKERS    parallel symbol fetches (default 2)
+    NSE_MCP_RATE       max requests per second across all workers (default 3)
 
 Bhavcopy prices are UNADJUSTED for splits/bonuses. A split would look like a
 50% crash and wreck trendline fits, so `adjust_for_corporate_actions` back-
@@ -151,6 +152,38 @@ class McpClient:
 _local = threading.local()
 
 
+class _Throttle:
+    """Shared pacing for all workers. NSE's CDN (Akamai) answers 403/429 when a
+    client bursts; on a block every worker pauses, then the rate is halved."""
+
+    def __init__(self, rate: float):
+        self.interval = 1.0 / max(rate, 0.1)
+        self.next_at = 0.0
+        self.lock = threading.Lock()
+
+    def wait(self):
+        with self.lock:
+            now = time.monotonic()
+            start = max(now, self.next_at)
+            self.next_at = start + self.interval
+        if start > now:
+            time.sleep(start - now)
+
+    def blocked(self, cooldown: float):
+        with self.lock:
+            self.interval = min(self.interval * 2, 5.0)
+            self.next_at = max(self.next_at, time.monotonic() + cooldown)
+        print(f"  NSE CDN blocked a request — pausing {cooldown:.0f}s, "
+              f"slowing to {1 / self.interval:.1f} req/s")
+
+
+_throttle = _Throttle(float(os.getenv("NSE_MCP_RATE", "3")))
+
+
+def _is_block(exc: Exception) -> bool:
+    return isinstance(exc, McpError) and ("HTTP 403" in str(exc) or "HTTP 429" in str(exc))
+
+
 def _client() -> McpClient:
     c = getattr(_local, "client", None)
     if c is None:
@@ -160,16 +193,22 @@ def _client() -> McpClient:
     return c
 
 
-def _call(name: str, args: dict, retries: int = 3) -> dict:
+def _call(name: str, args: dict, retries: int = 5) -> dict:
     for attempt in range(1, retries + 1):
+        _throttle.wait()
         try:
             return _client().call_tool(name, args)
         except (requests.RequestException, McpError) as exc:
             if attempt == retries:
                 raise
-            # session may have expired — rebuild the client and back off
+            if _is_block(exc):
+                _throttle.blocked(30 * attempt)
+            elif isinstance(exc, McpError) and "failed:" in str(exc):
+                raise  # the tool itself said no (e.g. unknown symbol) — don't retry
+            else:
+                time.sleep(2 * attempt)
+            # session may have expired or been dropped — rebuild the client
             _local.client = None
-            time.sleep(2 * attempt)
     return {}
 
 
@@ -226,7 +265,7 @@ def fetch_history(symbols: list[str], days: int) -> pd.DataFrame:
     """Same contract as scan.fetch_history (Fyers): long-format OHLCV."""
     end_dt = date.today()
     start_dt = end_dt - timedelta(days=days)
-    workers = int(os.getenv("NSE_MCP_WORKERS", "6"))
+    workers = int(os.getenv("NSE_MCP_WORKERS", "2"))
     symbols = [s for s in symbols if "DUMMY" not in s.upper()]
 
     # fail fast with a clear message if the endpoint is wrong
@@ -236,25 +275,34 @@ def fetch_history(symbols: list[str], days: int) -> pd.DataFrame:
         sys.exit(f"Could not connect to NSE MCP at "
                  f"{os.getenv('NSE_MCP_URL') or DEFAULT_URL!r}: {exc}")
 
-    frames, failed, reasons = [], [], []
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = {pool.submit(fetch_symbol, s, start_dt, end_dt): s for s in symbols}
-        for i, fut in enumerate(as_completed(futs), 1):
-            sym = futs[fut]
-            try:
-                df = fut.result()
-                if df is None or df.empty:
-                    failed.append(sym)
-                    if len(reasons) < 5:
-                        reasons.append(f"{sym}: no data")
-                else:
-                    frames.append(df)
-            except Exception as exc:
-                failed.append(sym)
-                if len(reasons) < 5:
-                    reasons.append(f"{sym}: {type(exc).__name__}: {exc}")
-            if i % 50 == 0:
-                print(f"  NSE MCP: {i}/{len(symbols)}")
+    def run_pass(syms: list[str], label: str, n_workers: int):
+        got, bad, why = [], [], []
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            futs = {pool.submit(fetch_symbol, s, start_dt, end_dt): s for s in syms}
+            for i, fut in enumerate(as_completed(futs), 1):
+                sym = futs[fut]
+                try:
+                    df = fut.result()
+                    if df is None or df.empty:
+                        bad.append(sym)
+                        if len(why) < 5:
+                            why.append(f"{sym}: no data")
+                    else:
+                        got.append(df)
+                except Exception as exc:
+                    bad.append(sym)
+                    if len(why) < 5:
+                        why.append(f"{sym}: {type(exc).__name__}: {str(exc)[:120]}")
+                if i % 50 == 0:
+                    print(f"  {label}: {i}/{len(syms)}")
+        return got, bad, why
+
+    frames, failed, reasons = run_pass(symbols, "NSE MCP", workers)
+    if failed:
+        print(f"  retrying {len(failed)} symbols one at a time after a 60s pause…")
+        time.sleep(60)
+        more, failed, reasons = run_pass(failed, "retry", 1)
+        frames += more
 
     if reasons:
         print(f"  sample failures: {' | '.join(reasons)}")

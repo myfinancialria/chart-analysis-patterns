@@ -255,7 +255,9 @@ def filter_high_conviction(out: pd.DataFrame, min_conf: float = 0.60,
             return pd.notna(vc) and float(vc) <= vol_contract_max
         return False  # Testing / anything unconfirmed
 
-    d = d[d.apply(_vol_ok, axis=1)]
+    if d.empty:  # keep the columns so downstream code can still index them
+        return d.reset_index(drop=True)
+    d = d[d.apply(_vol_ok, axis=1).astype(bool)]
     return d.reset_index(drop=True)
 
 
@@ -372,14 +374,15 @@ def main() -> int:
     latest = OUT_DIR / "patterns_latest.csv"
     out.to_csv(latest, index=False)
 
-    print(f"\nFound {len(out)} signals "
-          f"({(out['state'].isin(['Breakout', 'Breakdown'])).sum()} fresh breakouts):")
-    for name, cnt in out["name"].value_counts().items():
-        print(f"  {name:<26} {cnt}")
-    print(f"\nTop signals:")
-    cols = ["symbol", "category", "name", "bias", "state", "confidence",
-            "pct_to_upper", "pct_to_lower"]
-    print(out[cols].head(15).to_string(index=False))
+    if not out.empty:
+        print(f"\nFound {len(out)} signals "
+              f"({(out['state'].isin(['Breakout', 'Breakdown'])).sum()} fresh breakouts):")
+        for name, cnt in out["name"].value_counts().items():
+            print(f"  {name:<26} {cnt}")
+        print(f"\nTop signals:")
+        cols = ["symbol", "category", "name", "bias", "state", "confidence",
+                "pct_to_upper", "pct_to_lower"]
+        print(out[cols].head(15).to_string(index=False))
     print(f"\nCSV -> {csv_path}")
 
     montage = None
