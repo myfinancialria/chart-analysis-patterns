@@ -117,12 +117,13 @@ No secrets are needed for the NSE MCP (optional override: `NSE_MCP_URL`). To fal
 `FYERS_REDIRECT`, `FYERS_FY_ID`, `FYERS_PIN`, `FYERS_TOTP_KEY` and mints a token
 via `auto_login.py`.
 
-**Viewing privately.** The repo is private and the site is marked `noindex`. On a
-personal GitHub plan, Pages from a private repo would be *public*, so Pages is left
-**disabled** to honour the internal-only requirement. View the dashboard by either
-(a) downloading the per-run **artifact** from the Actions tab, or (b) `git pull` and
-opening `docs/index.html`. For a private *live URL*, put it behind Cloudflare Access
-or Netlify password protection (free) — the build artifact is host-agnostic.
+**Live site.** The repo is public and GitHub Pages serves `docs/` at
+https://myfinancialria.github.io/chart-analysis-patterns/ — every successful run's
+commit republishes it. The per-run **artifact** in the Actions tab is a copy.
+
+The NIFTY 500 list (`data/nifty500_list.csv`) is re-downloaded from NSE on each CI run
+(`--refresh-universe`, bundled copy kept if the download fails), and any symbol whose
+last trade is more than 10 days old (delisted / merged) is skipped.
 
 ## Compliance
 
