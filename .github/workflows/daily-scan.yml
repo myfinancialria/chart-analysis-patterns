@@ -86,7 +86,7 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           AI_PROVIDER_ORDER: ${{ vars.AI_PROVIDER_ORDER }}
-        run: python scan.py --site --writeups --min-conf 0.50 --high-conf 0.60
+        run: python scan.py --site --writeups --min-conf 0.50 --high-conf 0.60 --med-conf 0.55
 
       - name: Validate dashboard output
         run: |

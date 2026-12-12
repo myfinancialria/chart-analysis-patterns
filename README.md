@@ -74,6 +74,20 @@ Self-test the detector with no network/Fyers needed:
 - **Charts:** `output/patterns_montage.png`
 - **Slack:** `SLACK_BOT_TOKEN` + `SLACK_CHANNEL` (uploads montage) or `SLACK_WEBHOOK_URL` (text)
 
+## Conviction tiers
+
+The dashboard only shows strong, directional (Bullish/Bearish) setups, each tagged
+**High** or **Medium** conviction. Weaker signals, neutral ranges/channels, and levels
+that are merely being tested are dropped.
+
+| Tier | Confidence | Breakout/breakdown volume | Forming-pattern volume |
+|---|---|---|---|
+| High | ≥ 0.60 | ≥ 1.3× base | ≤ 0.85× (drying up) |
+| Medium | ≥ 0.55 | ≥ 1.1× base | ≤ 1.00× |
+
+Tune with `--high-conf / --vol-surge / --vol-contract` and
+`--med-conf / --med-vol-surge / --med-vol-contract`; `--all-signals` skips the filter.
+
 ## Tuning
 
 Knobs live at the top of `detect.py`: `FLAT_SLOPE`, `CONVERGE`, `NRMSE_MAX`,

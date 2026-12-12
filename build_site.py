@@ -258,6 +258,8 @@ def build(df: pd.DataFrame | None = None, candles: pd.DataFrame | None = None,
             "volume": vol_last, "vol_avg": vol_avg,
             "window": int(r["window"]), "chart": chart,
             "color": BIAS_COLOR.get(r["bias"], "#64748b"),
+            "conviction": (r.get("conviction") if isinstance(r.get("conviction"), str)
+                           else None),
             "verdict": verdict, "note": note,
             "vcolor": VERDICT_COLOR.get(verdict, "#64748b"),
             "ai_note": writeups.get(f"{r['symbol']}|{r['name']}"),
@@ -279,6 +281,8 @@ def build(df: pd.DataFrame | None = None, candles: pd.DataFrame | None = None,
         "total": len(records),
         "breakouts": breakouts,
         "tradeable": tradeable,
+        "high_conviction": sum(1 for r in records if r.get("conviction") == "High"),
+        "medium_conviction": sum(1 for r in records if r.get("conviction") == "Medium"),
         "new_today": sum(1 for r in records if r.get("new_today")),
         "new_week": sum(1 for r in records if r.get("new_week")),
         "counts": counts,
@@ -410,6 +414,9 @@ h2.cat span{{font-size:12px;color:var(--mut);font-weight:500}}
 .row1{{display:flex;justify-content:space-between;align-items:baseline;gap:8px}}
 .sym{{font-weight:700;font-size:16px}}
 .badge{{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;color:#fff}}
+.conv{{font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;margin-left:4px;
+  border:1px solid currentColor}}
+.conv.High{{color:#15803d;background:#dcfce7}}.conv.Medium{{color:#b45309;background:#fef3c7}}
 .pat{{color:var(--mut);font-size:12.5px;margin:3px 0 8px}}
 .stats{{display:flex;gap:14px;font-size:12px;color:var(--mut);flex-wrap:wrap}}
 .stats b{{color:var(--fg)}}
@@ -460,6 +467,8 @@ footer{{max-width:1320px;margin:0 auto;padding:22px 20px 60px;color:var(--mut);
   <select id="fstate"><option value="">Any state</option>
     <option value="Breakout">Breakout</option><option value="Breakdown">Breakdown</option>
     <option value="Forming">Forming</option><option value="Testing">Testing</option></select>
+  <select id="fconv" title="Conviction"><option value="">Any conviction</option>
+    <option value="High">High conviction</option><option value="Medium">Medium conviction</option></select>
   <select id="fverdict"><option value="">Any verdict</option>
     <option value="Tradeable">Tradeable</option><option value="Watch">Watch</option>
     <option value="Avoid longs">Avoid longs</option><option value="No trade yet">No trade yet</option></select>
@@ -548,13 +557,14 @@ function card(r){{
     : '';
   const ai = r.ai_note
     ? `<div class="ainote"><span class="ailbl">🤖 AI read</span>${{mdLite(r.ai_note)}}</div>` : '';
+  const conv = r.conviction ? `<span class="conv ${{r.conviction}}">${{r.conviction}}</span>` : '';
   const nb = r.new_today ? '<span class="badge-new" title="first appeared today">⭐ NEW</span>'
     : (r.new_week ? '<span class="badge-new wk" title="first appeared this week">🆕 wk</span>' : '');
   return `<div class="card ${{isBrk(r)?'brk':''}}">
     <img loading="lazy" src="${{BASE}}${{r.chart}}" alt="${{r.symbol}} ${{r.name}}">
     <div class="meta">
       <div class="row1">${{sym}}
-        <span class="badge" style="background:${{r.color}}">${{r.bias}}</span>${{nb}}</div>
+        <span class="badge" style="background:${{r.color}}">${{r.bias}}</span>${{conv}}${{nb}}</div>
       <div class="pat">${{r.name}}${{tag}} · <span class="dim">${{r.sector}}</span></div>
       <div class="stats">
         <span>₹<b>${{r.close.toLocaleString('en-IN')}}</b></span>
@@ -587,8 +597,9 @@ function render(){{
   const p=fp.value, b=fb.value, s=document.getElementById('sort').value;
   const st=document.getElementById('fstate').value;
   const vd=document.getElementById('fverdict').value;
+  const cv=document.getElementById('fconv').value;
   let rows=CUR.filter(r=>(!p||r.name===p)&&(!b||r.bias===b)&&
-    (!st||r.state===st)&&(!vd||r.verdict===vd)&&
+    (!st||r.state===st)&&(!vd||r.verdict===vd)&&(!cv||r.conviction===cv)&&
     (NF===''||(NF==='today'&&r.new_today)||(NF==='week'&&r.new_week))&&
     (!q||r.symbol.toLowerCase().includes(q)||(r.sector||'').toLowerCase().includes(q)));
   const key=r=> r[s]==null ? -Infinity : r[s];
@@ -603,7 +614,7 @@ function render(){{
   }}
   cats.innerHTML = html || '<p class="empty">No signals match your filters.</p>';
 }}
-['q','fstate','fverdict','fpat','fbias','sort'].forEach(id=>
+['q','fstate','fconv','fverdict','fpat','fbias','sort'].forEach(id=>
   document.getElementById(id).addEventListener('input',render));
 document.querySelectorAll('.ftab').forEach(btn=>btn.addEventListener('click',()=>{{
   NF=btn.dataset.nf;

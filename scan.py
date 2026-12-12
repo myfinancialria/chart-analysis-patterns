@@ -229,36 +229,67 @@ def run_scan(df: pd.DataFrame, sectors: dict, args) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
-# ---------------- high-conviction filter ----------------
+# ---------------- conviction filter ----------------
+# Two tiers of strong, directional, volume-confirmed setups. Anything weaker is dropped.
+#   High:   conf >= 0.60, breakout vol >= 1.3x base, forming vol <= 0.85x
+#   Medium: conf >= 0.55, breakout vol >= 1.1x base, forming vol <= 1.00x
+TIERS = {
+    "High":   {"conf": 0.60, "vol_surge": 1.3, "vol_contract": 0.85},
+    "Medium": {"conf": 0.55, "vol_surge": 1.1, "vol_contract": 1.00},
+}
+
+
+def _passes(r, conf_min: float, vs_min: float, vc_max: float) -> bool:
+    conf = pd.to_numeric(r.get("confidence"), errors="coerce")
+    if pd.isna(conf) or conf < conf_min:
+        return False
+    state = r.get("state")
+    if state in ("Breakout", "Breakdown"):
+        vs = r.get("vol_surge")
+        return pd.notna(vs) and float(vs) >= vs_min
+    if state == "Forming":
+        vc = r.get("vol_contraction")
+        return pd.notna(vc) and float(vc) <= vc_max
+    return False  # Testing / anything unconfirmed
+
+
+def filter_by_conviction(out: pd.DataFrame, tiers: dict = TIERS) -> pd.DataFrame:
+    """Keep only clearly Bullish/Bearish setups that meet the Medium tier or better,
+    tagged with a `conviction` column (High / Medium), High first.
+    Neutral / channel-trend rows and levels merely being tested are dropped."""
+    if out.empty:
+        return out.assign(conviction=pd.Series(dtype=str))
+    d = out[out["bias"].isin(["Bullish", "Bearish"])].copy()
+    if d.empty:
+        return d.assign(conviction=pd.Series(dtype=str)).reset_index(drop=True)
+    hi, med = tiers["High"], tiers["Medium"]
+
+    def tier(r):
+        if _passes(r, hi["conf"], hi["vol_surge"], hi["vol_contract"]):
+            return "High"
+        if _passes(r, med["conf"], med["vol_surge"], med["vol_contract"]):
+            return "Medium"
+        return None
+
+    d["conviction"] = d.apply(tier, axis=1)
+    d = d[d["conviction"].notna()].copy()
+    if d.empty:
+        return d.reset_index(drop=True)
+    state_rank = {"Breakout": 0, "Breakdown": 0, "Forming": 1}
+    d["_t"] = d["conviction"].map({"High": 0, "Medium": 1})
+    d["_s"] = d["state"].map(lambda x: state_rank.get(x, 2))
+    d = d.sort_values(["_t", "_s", "confidence"], ascending=[True, True, False])
+    return d.drop(columns=["_t", "_s"]).reset_index(drop=True)
+
+
 def filter_high_conviction(out: pd.DataFrame, min_conf: float = 0.60,
                            vol_surge_min: float = 1.3,
                            vol_contract_max: float = 0.85) -> pd.DataFrame:
-    """Keep only strong, directional, volume-confirmed setups:
-      * bias is clearly Bullish or Bearish (drop Neutral / channel trends),
-      * confidence >= min_conf,
-      * VOLUME confirms the signal —
-          breakouts/breakdowns need a volume surge (vol_surge >= vol_surge_min),
-          forming triangles/wedges need volume drying up (vol_contraction <= vol_contract_max).
-    Testing/"pressing a level" rows are dropped (no confirmation yet)."""
-    if out.empty:
-        return out
-    d = out[out["bias"].isin(["Bullish", "Bearish"])].copy()
-    d = d[pd.to_numeric(d["confidence"], errors="coerce") >= min_conf]
-
-    def _vol_ok(r) -> bool:
-        state = r.get("state")
-        if state in ("Breakout", "Breakdown"):
-            vs = r.get("vol_surge")
-            return pd.notna(vs) and float(vs) >= vol_surge_min
-        if state == "Forming":
-            vc = r.get("vol_contraction")
-            return pd.notna(vc) and float(vc) <= vol_contract_max
-        return False  # Testing / anything unconfirmed
-
-    if d.empty:  # keep the columns so downstream code can still index them
-        return d.reset_index(drop=True)
-    d = d[d.apply(_vol_ok, axis=1).astype(bool)]
-    return d.reset_index(drop=True)
+    """High tier only (kept for backtests / older callers)."""
+    tiers = {"High": {"conf": min_conf, "vol_surge": vol_surge_min,
+                      "vol_contract": vol_contract_max},
+             "Medium": {"conf": 9, "vol_surge": 9e9, "vol_contract": -1}}
+    return filter_by_conviction(out, tiers)
 
 
 # ---------------- charts ----------------
@@ -339,10 +370,13 @@ def main() -> int:
     ap.add_argument("--site", action="store_true", help="build the docs/ dashboard")
     # high-conviction filter: surface only strong, volume-confirmed bull/bear setups
     ap.add_argument("--all-signals", action="store_true",
-                    help="keep every detected signal (skip the high-conviction/volume filter)")
-    ap.add_argument("--high-conf", type=float, default=0.60, help="confidence floor for surfaced setups")
-    ap.add_argument("--vol-surge", type=float, default=1.3, help="min breakout volume vs base")
-    ap.add_argument("--vol-contract", type=float, default=0.85, help="max forming-pattern volume ratio")
+                    help="keep every detected signal (skip the conviction/volume filter)")
+    ap.add_argument("--high-conf", type=float, default=0.60, help="High tier: confidence floor")
+    ap.add_argument("--vol-surge", type=float, default=1.3, help="High tier: min breakout volume vs base")
+    ap.add_argument("--vol-contract", type=float, default=0.85, help="High tier: max forming volume ratio")
+    ap.add_argument("--med-conf", type=float, default=0.55, help="Medium tier: confidence floor")
+    ap.add_argument("--med-vol-surge", type=float, default=1.1, help="Medium tier: min breakout volume")
+    ap.add_argument("--med-vol-contract", type=float, default=1.0, help="Medium tier: max forming volume ratio")
     ap.add_argument("--writeups", action="store_true", help="generate LLM write-ups for surfaced setups")
     args = ap.parse_args()
 
@@ -362,12 +396,16 @@ def main() -> int:
 
     if not args.all_signals:
         n_all = len(out)
-        out = filter_high_conviction(out, args.high_conf, args.vol_surge, args.vol_contract)
-        print(f"High-conviction filter: kept {len(out)}/{n_all} strong, volume-confirmed "
-              f"bull/bear setups (conf>={args.high_conf}, breakout vol>={args.vol_surge}x, "
-              f"forming vol<={args.vol_contract}).")
+        tiers = {"High": {"conf": args.high_conf, "vol_surge": args.vol_surge,
+                          "vol_contract": args.vol_contract},
+                 "Medium": {"conf": args.med_conf, "vol_surge": args.med_vol_surge,
+                            "vol_contract": args.med_vol_contract}}
+        out = filter_by_conviction(out, tiers)
+        n_hi = int((out.get("conviction") == "High").sum()) if not out.empty else 0
+        print(f"Conviction filter: kept {len(out)}/{n_all} strong bull/bear setups "
+              f"({n_hi} High, {len(out) - n_hi} Medium); weaker signals dropped.")
         if out.empty:
-            print("No high-conviction setups today — building an empty dashboard.")
+            print("No medium/high-conviction setups today — building an empty dashboard.")
 
     csv_path = OUT_DIR / f"patterns_{date.today():%Y%m%d}.csv"
     out.to_csv(csv_path, index=False)
@@ -380,8 +418,9 @@ def main() -> int:
         for name, cnt in out["name"].value_counts().items():
             print(f"  {name:<26} {cnt}")
         print(f"\nTop signals:")
-        cols = ["symbol", "category", "name", "bias", "state", "confidence",
+        cols = ["symbol", "category", "name", "bias", "state", "confidence", "conviction",
                 "pct_to_upper", "pct_to_lower"]
+        cols = [c for c in cols if c in out.columns]
         print(out[cols].head(15).to_string(index=False))
     print(f"\nCSV -> {csv_path}")
 
