@@ -308,6 +308,7 @@ def filter_by_conviction(out: pd.DataFrame, tiers: dict = TIERS) -> pd.DataFrame
         return None
 
     d["conviction"] = d.apply(tier, axis=1)
+    _report_drops(d, med)
     d = d[d["conviction"].notna()].copy()
     if d.empty:
         return d.reset_index(drop=True)
@@ -316,6 +317,28 @@ def filter_by_conviction(out: pd.DataFrame, tiers: dict = TIERS) -> pd.DataFrame
     d["_s"] = d["state"].map(lambda x: state_rank.get(x, 2))
     d = d.sort_values(["_t", "_s", "confidence"], ascending=[True, True, False])
     return d.drop(columns=["_t", "_s"]).reset_index(drop=True)
+
+
+def _report_drops(d: pd.DataFrame, med: dict) -> None:
+    """Log why directional signals missed the Medium tier, for threshold tuning."""
+    miss = d[d["conviction"].isna()]
+    if miss.empty:
+        return
+    conf = pd.to_numeric(miss["confidence"], errors="coerce")
+    reasons = {"testing a level (no confirmation)": int((miss["state"] == "Testing").sum()),
+               f"confidence < {med['conf']}": 0, f"breakout volume < {med['vol_surge']}x": 0,
+               f"forming volume > {med['vol_contract']}x": 0}
+    for (_, r), c in zip(miss.iterrows(), conf):
+        if r["state"] == "Testing":
+            continue
+        if pd.isna(c) or c < med["conf"]:
+            reasons[f"confidence < {med['conf']}"] += 1
+        elif r["state"] in ("Breakout", "Breakdown"):
+            reasons[f"breakout volume < {med['vol_surge']}x"] += 1
+        else:
+            reasons[f"forming volume > {med['vol_contract']}x"] += 1
+    print(f"  {len(miss)} bull/bear signals below Medium: "
+          + ", ".join(f"{k}: {v}" for k, v in reasons.items() if v))
 
 
 def filter_high_conviction(out: pd.DataFrame, min_conf: float = 0.60,
