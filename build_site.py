@@ -37,6 +37,8 @@ BIAS_COLOR = {"Bullish": UP, "Bearish": DOWN, "Neutral": "#64748b",
 
 # category -> friendly section title (order controls how sections stack)
 CATEGORIES = [
+    ("Reversal", "Reversal Patterns (H&S, W/M, Cup & Handle)"),
+    ("Structure", "Trend Structure (Higher Highs / Lower Lows)"),
     ("Pattern", "Chart Patterns"),
     ("Level", "Support / Resistance"),
     ("Range", "Ranges"),
@@ -153,10 +155,28 @@ def _render_chart(symbol: str, g: pd.DataFrame, row: pd.Series, path: Path) -> N
             ax.axhline(sup, ls="--", color=UP, lw=1.3)
         if not _nan(res) and not _nan(sup):
             ax.axhspan(sup, res, color="#3b82f6", alpha=0.06)
+    elif category in ("Reversal", "Structure") and isinstance(row.get("pts"), str):
+        pts = json.loads(row["pts"])
+        px, py = [p[0] for p in pts], [p[1] for p in pts]
+        bull = row.get("bias") == "Bullish"
+        ax.plot(px, py, "-", color="#6366f1", lw=1.3, alpha=0.85, zorder=3)
+        ax.scatter(px[:-1], py[:-1], s=16, color="#6366f1", zorder=4)
+        if not _nan(row.get("tl_slope")):
+            line = row["tl_slope"] * x + row["tl_intercept"]
+            ax.plot(x, line, "--", color=UP if bull else DOWN, lw=1.3)
+        for key, colr in (("res_level", DOWN), ("sup_level", UP)):
+            if not _nan(row.get(key)):
+                ax.axhline(row[key], ls="--", color=colr, lw=1.3)
+        ax.scatter([len(c) - 1], [c[-1]], s=44, color="#d97706", marker="*", zorder=5)
     elif category == "Trendline" and not _nan(row.get("tl_slope")):
         line = row["tl_slope"] * x + row["tl_intercept"]
         ax.plot(x, line, "--", color="#d97706", lw=1.4)
         ax.scatter([len(c) - 1], [c[-1]], s=44, color="#d97706", marker="*", zorder=4)
+    elif category == "Plain":
+        # no pattern: show the 50-day average for trend context
+        cc = pd.Series(c)
+        ax.plot(x, cc.rolling(50, min_periods=20).mean().values, "-", color="#64748b",
+                lw=1.1, alpha=0.8)
     else:
         hi_idx = find_pivots(h, 3, hi=True)
         lo_idx = find_pivots(l, 3, hi=False)
@@ -170,7 +190,7 @@ def _render_chart(symbol: str, g: pd.DataFrame, row: pd.Series, path: Path) -> N
 
     ax.set_title(f"{symbol} — {row['name']}", fontsize=10, color="#111827",
                  fontweight="bold")
-    ax.set_ylabel("Price ₹", fontsize=7.5, color="#374151")
+    ax.set_ylabel(row.get("ylabel", "Price ₹"), fontsize=7.5, color="#374151")
     ax.grid(axis="y", color="#eef2f7", lw=0.8, zorder=0)
     ax.tick_params(axis="y", labelsize=7, colors="#6b7280")
     ax.tick_params(axis="x", length=0)
@@ -214,8 +234,39 @@ def _latest_cache() -> pd.DataFrame:
     return pd.read_csv(files[-1])
 
 
+SECTOR_CHARTS = 30   # cap on sector charts per day (history keeps 90 days of PNGs)
+
+
+def _sector_records(sectors: list[dict]) -> list[dict]:
+    """Render sector charts (those with a pattern, then the strongest) and return
+    JSON-safe records for the dashboard."""
+    charted = 0
+    order = sorted(range(len(sectors)),
+                   key=lambda i: (sectors[i]["signal"] is None, -abs(sectors[i]["score"])))
+    want = set(order[:SECTOR_CHARTS])
+    recs = []
+    for i, s in enumerate(sectors):
+        rec = {k: v for k, v in s.items() if not k.startswith("_")}
+        rec["chart"] = None
+        if i in want and s.get("_frame") is not None:
+            g = s["_frame"].copy()
+            row = dict(s["_row"]) if s.get("_row") else {"name": "Trend (50-day average)",
+                                                         "category": "Plain", "window": 130}
+            row["ylabel"] = "Index" if s["group"] != "Industry" else "Equal-wt index"
+            row["window"] = int(min(len(g), max(60, int(row.get("window", 130)))))
+            path = f"charts/sector_{s['slug']}.png"
+            try:
+                _render_chart(s["name"], g, pd.Series(row), DOCS / path)
+                rec["chart"] = path
+                charted += 1
+            except Exception as exc:
+                print(f"  sector chart failed for {s['name']}: {exc}")
+        recs.append(rec)
+    return recs
+
+
 def build(df: pd.DataFrame | None = None, candles: pd.DataFrame | None = None,
-          writeups: dict | None = None) -> Path:
+          writeups: dict | None = None, sectors: list[dict] | None = None) -> Path:
     if df is None:
         df = pd.read_csv(OUT_DIR / "patterns_latest.csv")
     if candles is None:
@@ -267,8 +318,10 @@ def build(df: pd.DataFrame | None = None, candles: pd.DataFrame | None = None,
 
     ist = timezone(timedelta(hours=5, minutes=30))
     built = datetime.now(timezone.utc).astimezone(ist)
-    last_date = df["last_date"].iloc[0] if "last_date" in df and len(df) else str(date.today())
-    counts = df["name"].value_counts().to_dict()
+    last_date = (df["last_date"].iloc[0] if "last_date" in df and len(df) else
+                 str(candles["date"].max()) if candles is not None and len(candles)
+                 else str(date.today()))
+    counts = df["name"].value_counts().to_dict() if "name" in df else {}
 
     # tag each signal as new-today / new-this-week vs the prior daily snapshots
     _tag_new(records, str(last_date))
@@ -287,6 +340,7 @@ def build(df: pd.DataFrame | None = None, candles: pd.DataFrame | None = None,
         "new_week": sum(1 for r in records if r.get("new_week")),
         "counts": counts,
         "rows": records,
+        "sectors": _sector_records(sectors or []),
     }
 
     # --- daily archive: snapshot this scan under history/<date>/, keep 90 days ---
@@ -440,10 +494,35 @@ a.symlink:hover{{text-decoration:underline}}
 footer{{max-width:1320px;margin:0 auto;padding:22px 20px 60px;color:var(--mut);
   font-size:11.5px;border-top:1px solid var(--line)}}
 .dim{{color:#9ca3af}}
+/* ---- sector & industry pulse ---- */
+.secintro{{color:var(--mut);font-size:12.5px;margin:4px 0 10px}}
+.quads{{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin:10px 0 6px}}
+.quad{{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--soft)}}
+.quad h3{{margin:0 0 6px;font-size:13px;display:flex;justify-content:space-between}}
+.quad h3 small{{font-weight:500;color:var(--mut)}}
+.quad .qi{{display:inline-block;font-size:11.5px;margin:2px 4px 2px 0;padding:2px 8px;border-radius:999px;
+  background:#fff;border:1px solid var(--line);cursor:pointer}}
+.quad .qi:hover{{border-color:#94a3b8}}
+.q-Leading{{border-top:3px solid #16a34a}}.q-Improving{{border-top:3px solid #2563eb}}
+.q-Weakening{{border-top:3px solid #d97706}}.q-Lagging{{border-top:3px solid #dc2626}}
+.qb{{font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;color:#fff;background:#94a3b8}}
+.qb.Leading{{background:#16a34a}}.qb.Improving{{background:#2563eb}}
+.qb.Weakening{{background:#d97706}}.qb.Lagging{{background:#dc2626}}
+.sgtabs{{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}}
+.mem{{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}}
+.mem th{{text-align:left;color:var(--mut);font-weight:600;border-bottom:1px solid var(--line);padding:3px 4px}}
+.mem td{{border-bottom:1px solid #f1f5f9;padding:3px 4px;vertical-align:top}}
+.mem a{{color:#2563eb;cursor:pointer;font-weight:700;text-decoration:none}}
+.pos{{color:#15803d}}.neg{{color:#b91c1c}}
+.sectable{{width:100%;border-collapse:collapse;font-size:12.5px;margin:10px 0 4px}}
+.sectable th{{text-align:left;color:var(--mut);font-weight:600;border-bottom:2px solid var(--line);padding:5px 6px;cursor:pointer}}
+.sectable td{{border-bottom:1px solid var(--line);padding:5px 6px}}
+.sectable tr:hover td{{background:var(--soft)}}
+details.secall summary{{cursor:pointer;font-weight:700;font-size:13px;margin:14px 0 4px}}
 .empty{{color:#9ca3af;padding:8px 0}}
 </style></head><body>
 <header>
-  <h1>NIFTY 500 — Daily Chart Patterns</h1>
+  <h1>NIFTY 500 — Daily Chart Patterns &amp; Sector Pulse</h1>
   <div class="sub">Daily EOD scan · only <b>strong, volume-confirmed</b> bullish &amp;
     bearish setups · with a plain-English AI read on each · as of <b id="asof"></b>
     <span class="dim">· built <span id="built"></span></span></div>
@@ -461,6 +540,8 @@ footer{{max-width:1320px;margin:0 auto;padding:22px 20px 60px;color:var(--mut);
     <button class="ftab" data-nf="week">🆕 New this week<b id="nwcount"></b></button>
   </div>
 </header>
+<div class="catwrap" id="secwrap"></div>
+<div class="catwrap"><h2 class="cat" id="stockhdr">📈 Stock setups <span>strong, volume-confirmed signals</span></h2></div>
 <div class="bar">
   <input id="q" placeholder="Search symbol / sector…" style="flex:1;min-width:180px">
   <select id="fdate" title="Scan date"></select>
@@ -514,14 +595,15 @@ let CUR = M.rows, BASE = '';
 fd.value = M.as_of;
 
 async function loadDate(d){{
-  if(d===M.as_of){{ CUR=M.rows; BASE=''; }}
+  if(d===M.as_of){{ CUR=M.rows; BASE=''; SECS=M.sectors||[]; }}
   else {{
     try{{
       const res=await fetch(`history/${{d}}/data.json`,{{cache:'no-store'}});
-      const j=await res.json(); CUR=j.rows||[]; BASE=`history/${{d}}/`;
-    }}catch(e){{ CUR=[]; BASE=''; }}
+      const j=await res.json(); CUR=j.rows||[]; SECS=j.sectors||[]; BASE=`history/${{d}}/`;
+    }}catch(e){{ CUR=[]; SECS=[]; BASE=''; }}
   }}
   refreshFilters();
+  renderSectors();
   document.getElementById('asof').textContent = d;
   document.getElementById('bocount').textContent =
     CUR.filter(r=>r.state==='Breakout'||r.state==='Breakdown').length;
@@ -590,6 +672,83 @@ function mdLite(s){{
   }}
   if(inul) html+='</ul>';
   return html;
+}}
+let SECS = M.sectors || [], SG='', SECALL=false;
+const fmt = v => v==null ? '—' : `<span class="${{v>=0?'pos':'neg'}}">${{v>=0?'+':''}}${{v}}%</span>`;
+function focusStock(sym){{
+  // stocks without a strong setup card open their company page instead
+  if(!CUR.some(r=>r.symbol===sym)){{
+    window.open(SCREENER + encodeURIComponent(sym) + '/', '_blank', 'noopener'); return;
+  }}
+  document.getElementById('q').value = sym; render();
+  document.getElementById('stockhdr').scrollIntoView({{behavior:'smooth'}});
+}}
+function memRows(s){{
+  if(!s.members || !s.members.length) return '<div class="dim" style="font-size:12px;margin-top:6px">No member data.</div>';
+  const rows = s.members.slice(0,8).map(m=>{{
+    const sg = m.signal;
+    const sig = sg ? `${{sg.name}}${{sg.state!=='Forming'?' · '+sg.state:''}}`
+      + (sg.conviction ? ` <span class="conv ${{sg.conviction}}">${{sg.conviction}}</span>` : '')
+      : '<span class="dim">no pattern</span>';
+    return `<tr><td><a onclick="focusStock('${{m.symbol}}')">${{m.symbol}}</a></td><td>${{sig}}</td>`
+      + `<td>${{fmt(m.ret_3m)}}</td><td>${{fmt(m.rs_3m)}}</td></tr>`;
+  }}).join('');
+  return `<table class="mem"><tr><th>Stock to look into</th><th>Its pattern</th><th>3M</th><th>vs sector</th></tr>${{rows}}</table>`
+    + `<div class="dim" style="font-size:11px;margin-top:4px">${{s.n_members}} members`
+    + `${{s.members_exact ? '' : ' · approx. (industry peers — NSE constituent list unavailable)'}}</div>`;
+}}
+function secCard(s){{
+  const sig = s.signal
+    ? `${{s.signal.name}}${{s.signal.state!=='Forming'?` <span class="tag ${{['Breakout','Breakdown'].includes(s.signal.state)?'brk':''}}">${{s.signal.state}}</span>`:''}}`
+    : '<span class="dim">no clear pattern</span>';
+  return `<div class="card"><img loading="lazy" src="${{BASE}}${{s.chart}}" alt="${{s.name}}">
+    <div class="meta">
+      <div class="row1"><span class="sym" style="font-size:15px">${{s.name}}</span>
+        <span class="qb ${{s.quadrant}}">${{s.quadrant}}</span></div>
+      <div class="pat">${{s.group}} · ${{sig}}</div>
+      <div class="stats"><span>1M <b>${{fmt(s.ret_1m)}}</b></span><span>3M <b>${{fmt(s.ret_3m)}}</b></span>
+        <span>vs N500 3M <b>${{fmt(s.rs_3m)}}</b></span>
+        <span>${{s.above_50dma?'▲':'▼'}}50D ${{s.above_200dma?'▲':'▼'}}200D</span></div>
+      <div class="note">${{s.read}}</div>
+      ${{memRows(s)}}
+    </div></div>`;
+}}
+function jumpSec(slug){{
+  if(!document.getElementById('sec-'+slug)){{ SECALL=true; renderSectors(); }}
+  const el=document.getElementById('sec-'+slug);
+  if(el) el.firstElementChild.scrollIntoView({{behavior:'smooth'}});
+  else document.querySelector('details.secall').open=true;
+}}
+function renderSectors(){{
+  const box = document.getElementById('secwrap');
+  if(!SECS.length){{ box.innerHTML=''; return; }}
+  const list = SECS.filter(s=>!SG || s.group===SG || (SG==='Index' && s.group!=='Industry'));
+  const quads = ['Leading','Improving','Weakening','Lagging'].map(q=>{{
+    const xs = list.filter(s=>s.quadrant===q);
+    const chips = xs.map(s=>`<span class="qi" onclick="jumpSec('${{s.slug}}')"`
+      + ` title="${{s.group}} · 3M vs N500 ${{s.rs_3m}}%">${{s.name}}</span>`).join('');
+    return `<div class="quad q-${{q}}"><h3>${{q}} <small>${{xs.length}}</small></h3>${{chips||'<span class="dim">—</span>'}}</div>`;
+  }}).join('');
+  const charted = list.filter(s=>s.chart);
+  const shown = SECALL ? charted : charted.slice(0, 9);
+  const cards = shown.map(s=>`<div id="sec-${{s.slug}}" style="display:contents">${{secCard(s)}}</div>`).join('');
+  const more = charted.length > 9
+    ? `<button class="ftab" onclick="SECALL=!SECALL;renderSectors()">${{SECALL?'Show fewer':'Show all '+charted.length+' sector charts'}}</button>` : '';
+  const rows = list.map(s=>`<tr><td><b>${{s.name}}</b> <span class="dim">${{s.group}}</span></td>`
+    + `<td><span class="qb ${{s.quadrant}}">${{s.quadrant}}</span></td><td>${{fmt(s.ret_1m)}}</td><td>${{fmt(s.ret_3m)}}</td>`
+    + `<td>${{fmt(s.rs_3m)}}</td><td>${{s.signal?s.signal.name+(s.signal.state!=='Forming'?' · '+s.signal.state:''):'<span class="dim">—</span>'}}</td>`
+    + `<td>${{(s.members||[]).filter(m=>m.signal&&m.signal.conviction).map(m=>`<a onclick="focusStock('${{m.symbol}}')" style="color:#2563eb;cursor:pointer">${{m.symbol}}</a>`).join(', ')||'<span class="dim">—</span>'}}</td></tr>`).join('');
+  box.innerHTML = `<h2 class="cat">🏭 Sector &amp; Industry Pulse <span>${{list.length}} sector charts · patterns + strength vs NIFTY 500</span></h2>
+    <div class="secintro">Industries are equal-weight composites of their NIFTY 500 members; sub-industry &amp; thematic
+      charts are NSE's official indices. Quadrant = 3-month vs 1-month relative strength against the NIFTY 500.
+      Click a stock to jump to its setup below.</div>
+    <div class="sgtabs">${{[['','All'],['Industry','Industries'],['Index','Sub-industry & thematic indices']].map(([k,l])=>
+      `<button class="ftab ${{SG===k?'active':''}}" onclick="SG='${{k}}';renderSectors()">${{l}}</button>`).join('')}}</div>
+    <div class="quads">${{quads}}</div>
+    <div class="grid">${{cards}}</div>${{more}}
+    <details class="secall"><summary>All ${{list.length}} sectors — table</summary>
+      <table class="sectable"><tr><th>Sector</th><th>Quadrant</th><th>1M</th><th>3M</th><th>vs N500 3M</th><th>Chart pattern</th><th>High/Medium-conviction stocks</th></tr>${{rows}}</table>
+    </details>`;
 }}
 let NF='';  // '' | 'today' | 'week' — the New-signal filter tab
 function render(){{
