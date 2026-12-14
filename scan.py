@@ -33,6 +33,7 @@ from dotenv import load_dotenv
 
 from detect import scan_symbol
 from breakouts import scan_extra
+from reversal import scan_reversals
 
 HERE = Path(__file__).parent
 ROOT = HERE.parent
@@ -255,6 +256,10 @@ def run_scan(df: pd.DataFrame, sectors: dict, args) -> pd.DataFrame:
         for sig in scan_extra(hi, lo, cl, vol, min_conf=args.min_conf):
             results.append({**meta, **sig})
 
+        # reversal & structure patterns (H&S, W/M, cup & handle, HH-HL / LH-LL)
+        for sig in scan_reversals(hi, lo, cl, vol, min_conf=args.min_conf):
+            results.append({**meta, **sig})
+
     if not results:
         return pd.DataFrame()
     out = pd.DataFrame(results)
@@ -275,7 +280,21 @@ TIERS = {
 }
 
 
+# Reversal / structure shapes (H&S, W/M, cup, HH-HL) also appear by chance in random
+# price paths, so they must clear a higher bar: +0.05 confidence and clearly drying
+# volume while forming (calibrated on 400 random walks: ~21% -> ~6.5% false hits).
+STRICT_CATS = {"Reversal", "Structure"}
+STRICT_CONF_ADD = 0.05
+STRICT_VC = {"High": 0.80, "Medium": 0.90}
+STRICT_VS = {"High": 1.50, "Medium": 1.25}
+
+
 def _passes(r, conf_min: float, vs_min: float, vc_max: float) -> bool:
+    if r.get("category") in STRICT_CATS:
+        conf_min += STRICT_CONF_ADD
+        tier = "High" if vc_max <= TIERS["High"]["vol_contract"] else "Medium"
+        vc_max = min(vc_max, STRICT_VC[tier])
+        vs_min = max(vs_min, STRICT_VS[tier])
     conf = pd.to_numeric(r.get("confidence"), errors="coerce")
     if pd.isna(conf) or conf < conf_min:
         return False
@@ -414,6 +433,36 @@ def draw_montage(df: pd.DataFrame, candles: pd.DataFrame, top_n: int) -> Path | 
 
 
 # ---------------- main ----------------
+def get_sectors(candles: pd.DataFrame, sector_of: dict, all_signals: pd.DataFrame,
+                args) -> list[dict]:
+    """Industry composites + NSE sector/sub-industry indices, analysed like stocks."""
+    import sectors as sec
+    cache_file = CACHE_DIR / f"indices_{date.today():%Y%m%d}.csv"
+    if args.cache and cache_file.exists():
+        raw = pd.read_csv(cache_file)
+    else:
+        names = [sec.BENCHMARK] + [n for n, _, _ in sec.INDEX_UNIVERSE]
+        print(f"Fetching {len(names)} NSE index histories…")
+        import nse_mcp
+        try:
+            raw = nse_mcp.fetch_index_history(names)
+        except SystemExit as exc:
+            print(f"  index history unavailable ({exc}); using industry composites only")
+            raw = pd.DataFrame()
+        if len(raw):
+            CACHE_DIR.mkdir(exist_ok=True)
+            raw.to_csv(cache_file, index=False)
+    constituents = sec.load_constituents([n for n, _, _ in sec.INDEX_UNIVERSE],
+                                         refresh=args.refresh_universe)
+    view = sec.analyse(candles, sector_of, raw, all_signals, constituents,
+                       min_conf=args.min_conf)
+    lead = [s["name"] for s in view if s["quadrant"] == "Leading"][:6]
+    pats = sum(1 for s in view if s["signal"])
+    print(f"Sectors: {len(view)} charts analysed, {pats} with a pattern; "
+          f"leading: {', '.join(lead) or '—'}")
+    return view
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=365, help="calendar days of history")
@@ -439,6 +488,8 @@ def main() -> int:
     ap.add_argument("--med-vol-surge", type=float, default=1.1, help="Medium tier: min breakout volume")
     ap.add_argument("--med-vol-contract", type=float, default=1.0, help="Medium tier: max forming volume ratio")
     ap.add_argument("--writeups", action="store_true", help="generate LLM write-ups for surfaced setups")
+    ap.add_argument("--sectors", action="store_true",
+                    help="analyse industry composites + NSE sector indices and drill into members")
     args = ap.parse_args()
 
     uni = load_universe(refresh=args.refresh_universe)
@@ -451,11 +502,13 @@ def main() -> int:
     print(f"Loaded {len(candles):,} candle rows for {candles['symbol'].nunique()} symbols")
 
     out = run_scan(candles, sectors, args)
-    if out.empty:
+    all_signals = out.copy()
+    sector_view = get_sectors(candles, sectors, all_signals, args) if args.sectors else []
+    if out.empty and not sector_view:
         print("No patterns found at this confidence floor.")
         return 0
 
-    if not args.all_signals:
+    if not args.all_signals and not out.empty:
         n_all = len(out)
         tiers = {"High": {"conf": args.high_conf, "vol_surge": args.vol_surge,
                           "vol_contract": args.vol_contract},
@@ -501,7 +554,7 @@ def main() -> int:
 
     if args.site:
         import build_site
-        idx = build_site.build(out, candles, writeups)
+        idx = build_site.build(out, candles, writeups, sectors=sector_view)
         print(f"Site -> {idx}")
 
     if args.slack:

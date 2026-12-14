@@ -74,6 +74,39 @@ Self-test the detector with no network/Fyers needed:
 - **Charts:** `output/patterns_montage.png`
 - **Slack:** `SLACK_BOT_TOKEN` + `SLACK_CHANNEL` (uploads montage) or `SLACK_WEBHOOK_URL` (text)
 
+## Reversal & trend-structure patterns (`reversal.py`)
+
+Detected on zigzag swings (a swing counts only after a reversal of ≥ 3% or 2.5×ATR):
+
+| Pattern | Bias | Trigger (Breakout / Breakdown) |
+|---|---|---|
+| Inverse head & shoulders / Head & shoulders | Bullish / Bearish | close through the neckline |
+| Double bottom "W" / Double top "M" | Bullish / Bearish | close through the middle peak / trough |
+| Cup & handle | Bullish | close above the rim |
+| Higher highs & higher lows / Lower highs & lower lows | Bullish / Bearish | new swing high / low |
+
+Reversals require a prior trend to reverse. Because these shapes also appear by
+chance, they must clear a stricter conviction bar (confidence +0.05, forming volume
+≤ 0.80× / 0.90×, breakout volume ≥ 1.5× / 1.25× for High / Medium) — calibrated so
+random price paths pass ~6.5% of the time instead of ~21%. `python reversal.py`
+runs the synthetic self-test.
+
+## Sector & industry pulse (`sectors.py`, `--sectors`)
+
+The same detectors run on sector charts:
+
+* **Industries** — equal-weight composites of each NSE industry's NIFTY 500 members
+  (drill-down members are exact).
+* **Sub-industry & thematic indices** — ~45 official NSE indices (PSU Bank, Private
+  Bank, Capital Markets, NBFC, Defence, Hospitals, Cement, Railways PSU, …) from the
+  NSE MCP. Members come from NSE's constituent files (cached in
+  `data/index_constituents/`), else industry peers (marked approximate).
+
+Each sector gets its best chart pattern, 1M/3M/6M returns, relative strength vs the
+NIFTY 500, a rotation quadrant (Leading / Improving / Weakening / Lagging), trend vs
+50/200-DMA, and a "stocks to look into" list: members with their own patterns and
+conviction tier, then the strongest members vs the sector.
+
 ## Conviction tiers
 
 The dashboard only shows strong, directional (Bullish/Bearish) setups, each tagged
