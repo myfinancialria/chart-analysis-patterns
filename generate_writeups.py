@@ -13,6 +13,7 @@ Educational, descriptive only — no buy/sell advice.
 Env (set the provider keys you have):
   GEMINI_API_KEY / GROQ_API_KEY / OPENROUTER_API_KEY
   AI_PROVIDER_ORDER (gemini,groq,openrouter), *_MODEL, *_DAILY_CAP, *_INTERVAL
+  *_MODEL takes a comma-separated list: if a model is retired (HTTP 404) the next is used.
 """
 from __future__ import annotations
 
@@ -52,16 +53,15 @@ _PROVIDER_DEFS = {
     "gemini": {
         "base_url": _env("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
         "key": os.getenv("GEMINI_API_KEY", ""),
-        # 2.0-flash (not 2.5): no "thinking" tokens that would eat the response
-        # budget and truncate the write-up, plus its own fresh daily quota.
-        "model": _env("GEMINI_MODEL", "gemini-2.0-flash"),
+        "model": _env("GEMINI_MODEL", "gemini-3.5-flash-lite,gemini-3.6-flash"),
         "daily_cap": int(_env("GEMINI_DAILY_CAP", "1400")),
         "interval": float(_env("GEMINI_INTERVAL", "4.5")),
     },
     "groq": {
         "base_url": _env("GROQ_BASE_URL", "https://api.groq.com/openai/v1"),
         "key": os.getenv("GROQ_API_KEY", ""),
-        "model": _env("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        "model": _env("GROQ_MODEL", "openai/gpt-oss-120b,openai/gpt-oss-20b"),
+        "extra": {"reasoning_effort": "low"},   # gpt-oss always reasons; keep it short
         "daily_cap": int(_env("GROQ_DAILY_CAP", "900")),
         "interval": float(_env("GROQ_INTERVAL", "2.2")),
     },
@@ -74,8 +74,9 @@ _PROVIDER_DEFS = {
     },
 }
 PROVIDER_ORDER = [n.strip() for n in _env("AI_PROVIDER_ORDER", "gemini,groq,openrouter").split(",") if n.strip()]
-PROVIDERS = [dict(_PROVIDER_DEFS[n], name=n) for n in PROVIDER_ORDER
-             if n in _PROVIDER_DEFS and _PROVIDER_DEFS[n]["key"]]
+PROVIDERS = [dict(_PROVIDER_DEFS[n], name=n,
+                  models=[m.strip() for m in _PROVIDER_DEFS[n]["model"].split(",") if m.strip()])
+             for n in PROVIDER_ORDER if n in _PROVIDER_DEFS and _PROVIDER_DEFS[n]["key"]]
 
 
 class AllProvidersExhausted(Exception):
@@ -121,9 +122,10 @@ def _post(provider: dict, system: str, user: str, timeout: int = 90):
             "X-Title": "NIFTY 500 Chart Patterns",
         },
         json={
-            "model": provider["model"],
+            "model": provider["models"][0],
             "temperature": 0.4,
-            "max_tokens": 700,  # headroom so any provider's reply isn't truncated
+            "max_tokens": 2500,  # includes hidden reasoning tokens on current models
+            **provider.get("extra", {}),
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
@@ -184,12 +186,18 @@ def generate_one(facts: dict, usage: dict):
     used = usage["used"]
     any_available = False
     for p in PROVIDERS:
-        if used.get(p["name"], 0) >= p["daily_cap"]:
+        if not p["models"] or used.get(p["name"], 0) >= p["daily_cap"]:
             continue
         any_available = True
         time.sleep(p["interval"])
         try:
             resp = _post(p, SYSTEM, prompt)
+            while resp.status_code == 404 and p["models"]:
+                gone = p["models"].pop(0)      # retired: don't ask for it again this run
+                print(f"    ({p['name']} model {gone} unavailable: {resp.text[:300]})")
+                if p["models"]:
+                    time.sleep(p["interval"])
+                    resp = _post(p, SYSTEM, prompt)
         except Exception as exc:
             print(f"    ({p['name']} error: {exc}); trying next")
             continue
@@ -199,8 +207,9 @@ def generate_one(facts: dict, usage: dict):
             data = resp.json()
             choices = data.get("choices") or []
             text = (choices[0].get("message", {}).get("content") or "").strip() if choices else ""
-            if text:
+            if text and choices[0].get("finish_reason") != "length":
                 return text, p["name"]
+            print(f"    ({p['name']} reply empty or cut off); trying next")
             continue
         if resp.status_code == 429:
             if _is_daily_quota(resp):
@@ -259,11 +268,15 @@ def generate(df: pd.DataFrame) -> dict:
             ok += 1
             _save(CACHE_PATH, cache)
         except AllProvidersExhausted:
-            print("  all providers hit their daily cap — stopping; rest resume next run.")
+            print("  no provider available (daily caps or retired models) — stopping; rest resume next run.")
             break
         except Exception as exc:
             print(f"  ! failed: {key} — {exc}")
     _save(CACHE_PATH, cache)
     _save(USAGE_PATH, usage)
+    if len(out) < len(work):
+        # shows up on the GitHub Actions run page
+        print(f"::warning title=AI notes missing::{len(work) - len(out)} of {len(work)} "
+              "setups have no AI note; see the scan log for the provider errors")
     print(f"  write-ups this run: {ok} | usage today (UTC): {usage['used']}")
     return out
