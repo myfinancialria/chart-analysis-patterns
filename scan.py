@@ -453,7 +453,11 @@ def main() -> int:
     out = run_scan(candles, sectors, args)
     if out.empty:
         print("No patterns found at this confidence floor.")
-        return 0
+        if not args.site:
+            return 0
+        # the support / discount zones still need publishing on a pattern-free day
+        out = pd.DataFrame(columns=["symbol", "category", "name", "bias", "state",
+                                    "confidence"])
 
     if not args.all_signals:
         n_all = len(out)
@@ -501,7 +505,7 @@ def main() -> int:
 
     if args.site:
         import build_site
-        idx = build_site.build(out, candles, writeups)
+        idx = build_site.build(out, candles, writeups, sectors)
         print(f"Site -> {idx}")
 
     if args.slack:

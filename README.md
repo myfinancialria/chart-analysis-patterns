@@ -42,6 +42,22 @@ Breakouts are confirmed only if the cross happened within the last ~6 bars and p
 cleared the level by >0.3 ATR; breakout volume vs. the prior average is reported as a
 conviction flag. Fresh breakouts/breakdowns are ranked to the top of the output.
 
+### Support / resistance and premium / discount zones (`zones.py`)
+
+Every NIFTY 500 stock also gets its nearest **strong support and resistance zones** and
+its **premium / discount** position. The dashboard's "Support & discount zones" tab lists
+the stocks currently in support, in discount, or both (direct link: `/#zones`).
+
+| Term | Rule |
+|---|---|
+| **Strong zone** | A band up to 1 ATR tall where price turned on ≥4 separate visits in the past year, moving away ≥2.5 ATR on average |
+| **In support** | Price came down into a strong zone, or is within 0.25 ATR above it |
+| **At resistance** | Price came up into a strong zone, or is within 0.25 ATR below it |
+| **Discount / Premium** | Close in the lower / upper 45% of the 6-month high-low range |
+
+The daily run writes `docs/zones.json`; tune the constants at the top of `zones.py` and
+check them with `python zones.py`.
+
 ## Run
 
 ```bash
@@ -65,8 +81,8 @@ Self-test the detector with no network/Fyers needed:
 - **Universe:** `../data/nifty500_list.csv` (Symbol + Industry)
 - **Data source (default): NSE Bhavcopy MCP** via `nse_mcp.py` — NSE's public server
   `https://mcp.nseindia.in/bhavcopy/cm/mcp` is used by default (override with `NSE_MCP_URL`). No login, no daily
-  request quota. Bhavcopy prices are unadjusted, so splits/bonuses are back-adjusted
-  using NSE's ex-date `prevClose`. Check connectivity with `python nse_mcp.py RELIANCE`.
+  request quota. Bhavcopy prices are unadjusted, so splits, bonuses and
+  demergers are back-adjusted using NSE's corporate-action records. Check connectivity with `python nse_mcp.py RELIANCE`.
 - **Fallback source: Fyers** — `--source fyers` (or `DATA_SOURCE=fyers`) with
   `../access_token.txt` + `FYERS_CLIENT_ID`. Note the Standard plan's 5,000 requests/day cap.
 - **Candles cache:** `cache/ohlcv_YYYYMMDD.csv` (one pull per day; `--cache` reuses it)

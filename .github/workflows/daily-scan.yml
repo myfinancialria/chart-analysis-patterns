@@ -11,6 +11,8 @@ on:
       - ".github/workflows/daily-scan.yml"
       - "scan.py"
       - "build_site.py"
+      - "zones.py"
+      - "zones_page.py"
       - "requirements.txt"
       - "nse_mcp.py"
 
@@ -79,6 +81,11 @@ jobs:
           FYERS_TOTP_KEY: ${{ secrets.FYERS_TOTP_KEY }}
         run: python auto_login.py
 
+      - name: Self-tests
+        run: |
+          python zones.py
+          python test_nse_mcp.py
+
       - name: Run scan and build dashboard
         env:
           NSE_MCP_URL: ${{ secrets.NSE_MCP_URL }}
@@ -94,6 +101,7 @@ jobs:
         run: |
           test -s docs/index.html
           test -s docs/data.json
+          test -s docs/zones.json
           python - <<'PY'
           import json
           from pathlib import Path
@@ -105,7 +113,12 @@ jobs:
               raise SystemExit(f"docs/data.json is missing keys: {sorted(missing)}")
           if not isinstance(data["rows"], list):
               raise SystemExit("docs/data.json rows is not a list")
-          print(f"Dashboard validated: as_of={data['as_of']}, rows={len(data['rows'])}")
+          zones = json.loads(Path("docs/zones.json").read_text())
+          if zones["as_of"] != data["as_of"] or len(zones["rows"]) < 400:
+              raise SystemExit(f"docs/zones.json looks wrong: as_of={zones['as_of']}, "
+                               f"rows={len(zones['rows'])}")
+          print(f"Dashboard validated: as_of={data['as_of']}, rows={len(data['rows'])}, "
+                f"zones={len(zones['rows'])}")
           PY
 
       - name: Record successful run

@@ -19,7 +19,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import zones_page
 from detect import find_pivots
+from zones import scan_zones
 
 HERE = Path(__file__).parent
 OUT_DIR = HERE / "output"
@@ -215,7 +217,7 @@ def _latest_cache() -> pd.DataFrame:
 
 
 def build(df: pd.DataFrame | None = None, candles: pd.DataFrame | None = None,
-          writeups: dict | None = None) -> Path:
+          writeups: dict | None = None, sectors: dict | None = None) -> Path:
     if df is None:
         df = pd.read_csv(OUT_DIR / "patterns_latest.csv")
     if candles is None:
@@ -226,6 +228,9 @@ def build(df: pd.DataFrame | None = None, candles: pd.DataFrame | None = None,
     CHARTS.mkdir(exist_ok=True)
     for old in CHARTS.glob("*.png"):
         old.unlink()
+
+    zones = _build_zones(candles, sectors)
+    zone_by_symbol = {z["symbol"]: z for z in zones["rows"]}
 
     records = []
     for _, r in df.iterrows():
@@ -263,11 +268,12 @@ def build(df: pd.DataFrame | None = None, candles: pd.DataFrame | None = None,
             "verdict": verdict, "note": note,
             "vcolor": VERDICT_COLOR.get(verdict, "#64748b"),
             "ai_note": writeups.get(f"{r['symbol']}|{r['name']}"),
+            "zone": _zone_summary(zone_by_symbol.get(r["symbol"])),
         })
 
     ist = timezone(timedelta(hours=5, minutes=30))
     built = datetime.now(timezone.utc).astimezone(ist)
-    last_date = df["last_date"].iloc[0] if "last_date" in df and len(df) else str(date.today())
+    last_date = zones["as_of"]
     counts = df["name"].value_counts().to_dict()
 
     # tag each signal as new-today / new-this-week vs the prior daily snapshots
@@ -297,6 +303,31 @@ def build(df: pd.DataFrame | None = None, candles: pd.DataFrame | None = None,
     (DOCS / "index.html").write_text(_html(meta))
     (DOCS / ".nojekyll").write_text("")
     return DOCS / "index.html"
+
+
+def _build_zones(candles: pd.DataFrame, sectors: dict | None) -> dict:
+    """Write docs/zones.json, carrying entry dates forward from the last one."""
+    if sectors is None:
+        n500 = pd.read_csv(HERE / "data" / "nifty500_list.csv")
+        sectors = dict(zip(n500["Symbol"], n500["Industry"]))
+    path = DOCS / "zones.json"
+    previous = None
+    if path.exists():
+        try:
+            previous = json.loads(path.read_text())
+        except ValueError:
+            print("  previous zones.json unreadable - entry dates restart today")
+    zones = scan_zones(candles, sectors, previous)
+    path.write_text(json.dumps(zones, separators=(",", ":"), allow_nan=False))
+    rows = zones["rows"]
+    print(f"Zones: {len(rows)} stocks, {sum(r['in_support'] for r in rows)} in support, "
+          f"{sum(r['area'] == 'Discount' for r in rows)} in discount")
+    return zones
+
+
+def _zone_summary(z: dict | None) -> dict | None:
+    keys = ("area", "in_support", "in_resistance", "support", "resistance")
+    return z and {k: z[k] for k in keys}
 
 
 def _tag_new(records: list[dict], today: str) -> None:
@@ -441,27 +472,27 @@ footer{{max-width:1320px;margin:0 auto;padding:22px 20px 60px;color:var(--mut);
   font-size:11.5px;border-top:1px solid var(--line)}}
 .dim{{color:#9ca3af}}
 .empty{{color:#9ca3af;padding:8px 0}}
-</style></head><body>
+{zones_page.CSS}</style></head><body>
 <header>
   <h1>NIFTY 500 — Daily Chart Patterns</h1>
   <div class="sub">Daily EOD scan · only <b>strong, volume-confirmed</b> bullish &amp;
     bearish setups · with a plain-English AI read on each · as of <b id="asof"></b>
-    <span class="dim">· built <span id="built"></span></span></div>
-  <div class="chips">
+    <span class="dim">· built <span id="built"></span></span></div>{zones_page.HEADER}
+  <div class="chips pv">
     <span class="chip go">✅ Tradeable now<b id="tcount"></b></span>
     <span class="chip hot">⚡ Fresh breakouts<b id="bocount"></b></span>{chips}</div>
-  <div class="rlinks">
+  <div class="rlinks pv">
     <a href="backtest/" target="_blank" rel="noopener">🎯 10-year backtest &amp; results ↗</a>
     <a href="backtest/report_trade_backtest.html" target="_blank" rel="noopener">📈 Trade-system report ↗</a>
     <a href="backtest/nifty500_breakout_trades.csv">⬇ Trade log (CSV)</a>
   </div>
-  <div class="ftabs" id="ftabs">
+  <div class="ftabs pv" id="ftabs">
     <button class="ftab active" data-nf="">All signals</button>
     <button class="ftab" data-nf="today">⭐ New today<b id="ntcount"></b></button>
     <button class="ftab" data-nf="week">🆕 New this week<b id="nwcount"></b></button>
   </div>
 </header>
-<div class="bar">
+<div class="bar pv">
   <input id="q" placeholder="Search symbol / sector…" style="flex:1;min-width:180px">
   <select id="fdate" title="Scan date"></select>
   <select id="fstate"><option value="">Any state</option>
@@ -482,7 +513,7 @@ footer{{max-width:1320px;margin:0 auto;padding:22px 20px 60px;color:var(--mut);
     <option value="symbol">Sort: symbol</option>
   </select>
 </div>
-<div class="catwrap" id="cats"></div>
+<div class="catwrap pv" id="cats"></div>{zones_page.BODY}
 <footer>
   <b>Educational / informational only.</b> This is a descriptive geometric scan of
   historical price action — not investment advice, not a buy/sell recommendation,
@@ -542,6 +573,7 @@ function refreshFilters(){{
   if([...fb.options].some(o=>o.value===bv)) fb.value=bv;
 }}
 
+{zones_page.CARD_JS}
 function card(r){{
   const tag = r.state!=='Forming'
     ? `<span class="tag ${{isBrk(r)?'brk':''}}">${{isBrk(r)?'⚡ ':''}}${{r.state}}</span>` : '';
@@ -574,6 +606,7 @@ function card(r){{
       </div>
       <div class="conf"><i style="width:${{Math.round(r.confidence*100)}}%"></i></div>
       <div class="note"><span class="verdict" style="background:${{r.vcolor}}">${{r.verdict}}</span><br>${{r.note}}</div>
+      ${{zoneLine(r)}}
       ${{ai}}
       ${{fund}}
     </div></div>`;
@@ -616,13 +649,14 @@ function render(){{
 }}
 ['q','fstate','fconv','fverdict','fpat','fbias','sort'].forEach(id=>
   document.getElementById(id).addEventListener('input',render));
-document.querySelectorAll('.ftab').forEach(btn=>btn.addEventListener('click',()=>{{
+document.querySelectorAll('#ftabs .ftab').forEach(btn=>btn.addEventListener('click',()=>{{
   NF=btn.dataset.nf;
-  document.querySelectorAll('.ftab').forEach(b=>b.classList.toggle('active',b===btn));
+  document.querySelectorAll('#ftabs .ftab').forEach(b=>b.classList.toggle('active',b===btn));
   render();
 }}));
 fd.addEventListener('change',()=>loadDate(fd.value));
 loadDate(M.as_of);
+{zones_page.JS}
 </script></body></html>"""
 
 

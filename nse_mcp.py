@@ -20,9 +20,10 @@ Config (env / .env / GitHub secret):
     NSE_MCP_RATE       max requests per second across all workers (default 3)
 
 Bhavcopy prices are UNADJUSTED for splits/bonuses. A split would look like a
-50% crash and wreck trendline fits, so `adjust_for_corporate_actions` back-
-adjusts each series using the exchange's own prevClose field (NSE adjusts
-prevClose on the ex-date, so prevClose[t] / close[t-1] is the CA factor).
+50% crash and wreck trendline fits, so any series with a large opening gap is
+checked against NSE's corporate-action records and back-adjusted. (The feed's
+prevClose can't be used for this: it is NOT adjusted on ex-dates, and it differs
+from the prior bar whenever a special session is missing from the history.)
 """
 from __future__ import annotations
 
@@ -42,7 +43,9 @@ PROTOCOL_VERSION = "2025-06-18"
 HISTORY_TOOL = "get_stock_history"
 MAX_MONTHS_PER_CALL = 3          # server cap per get_stock_history call
 DEFAULT_URL = "https://mcp.nseindia.in/bhavcopy/cm/mcp"   # NSE's official public MCP
-CA_THRESHOLD = 0.03              # >3% gap between prevClose and last close = corporate action
+ACTIONS_TOOL = "get_corporate_actions"
+CA_GAP = 0.08                    # an opening gap this big triggers a corporate-action lookup
+CA_TOLERANCE = 0.25              # the gap must match the official factor to within this
 
 
 class McpError(RuntimeError):
@@ -233,28 +236,62 @@ def fetch_symbol(sym: str, start: date, end: date) -> pd.DataFrame | None:
     if not rows:
         return None
     df = pd.DataFrame(rows)
-    df = df[["date", "open", "high", "low", "close", "volume", "prevClose"]]
+    df = df[["date", "open", "high", "low", "close", "volume"]]
     df = (df.drop_duplicates("date").sort_values("date").reset_index(drop=True))
     df = df[df["date"] >= start.isoformat()].reset_index(drop=True)
-    df = adjust_for_corporate_actions(df)
+    if _opening_gaps(df).abs().max() > CA_GAP:
+        df = adjust_for_corporate_actions(df, _corporate_actions(sym, df))
     df.insert(1, "symbol", sym)
     return df[["date", "symbol", "open", "high", "low", "close", "volume"]]
 
 
-def adjust_for_corporate_actions(df: pd.DataFrame) -> pd.DataFrame:
-    """Back-adjust splits/bonuses using NSE's ex-date-adjusted prevClose."""
-    if df.empty or "prevClose" not in df:
+def _opening_gaps(df: pd.DataFrame) -> pd.Series:
+    return (df["open"] / df["close"].shift(1) - 1).fillna(0.0)
+
+
+def _corporate_actions(sym: str, df: pd.DataFrame) -> list[dict]:
+    resp = _call(ACTIONS_TOOL, {"symbol": sym, "fromDate": df["date"].iloc[0],
+                                "toDate": df["date"].iloc[-1]})
+    # Better to skip a stock for a day than to publish a split as a crash.
+    if resp.get("error") or resp.get("warning"):
+        raise McpError(f"corporate actions unavailable for {sym}: "
+                       f"{resp.get('error') or resp.get('warning')}")
+    return resp.get("actions") or []
+
+
+def adjust_for_corporate_actions(df: pd.DataFrame, actions: list[dict]) -> pd.DataFrame:
+    """Back-adjust splits, bonuses and demergers on their official ex-dates.
+
+    Splits/bonuses use NSE's published factor. A demerger has none, so the opening
+    gap on the ex-date is used. A factor that doesn't match the gap is ignored.
+    """
+    gaps = _opening_gaps(df)
+    official: dict[int, float] = {}
+    demergers: set[int] = set()
+    for a in actions:
+        on_or_after = df.index[df["date"] >= a["exDate"]]
+        if len(on_or_after) == 0 or on_or_after[0] == 0:
+            continue
+        i = int(on_or_after[0])
+        if a.get("actionType") in ("SPLIT", "BONUS"):
+            official[i] = official.get(i, 1.0) * float(a.get("adjustmentFactor") or 1.0)
+        elif "demerger" in str(a.get("purpose", "")).lower():
+            demergers.add(i)
+
+    factor = pd.Series(1.0, index=df.index)   # applied to every bar BEFORE each ex-date
+    for i in sorted(set(official) | demergers):
+        seen = 1 + gaps.loc[i]
+        f = official.get(i, 1.0)
+        if i in demergers:
+            f = seen if seen < 1 else 1.0
+        elif abs(seen / f - 1) > CA_TOLERANCE:
+            print(f"  ignoring corporate action on {df['date'].loc[i]}: factor {f:g} "
+                  f"but price opened at {seen:.2f}x")
+            continue
+        factor.loc[:i - 1] *= f
+    if (factor == 1.0).all():
         return df
     df = df.copy()
-    prev_close = df["close"].shift(1)
-    ratio = (df["prevClose"] / prev_close).where(prev_close > 0)
-    is_ca = (ratio - 1).abs() > CA_THRESHOLD
-    if not is_ca.any():
-        return df
-    # cumulative factor applied to every bar BEFORE each ex-date
-    factor = pd.Series(1.0, index=df.index)
-    for i in df.index[is_ca.fillna(False)]:
-        factor.loc[:i - 1] *= ratio.loc[i]
     for col in ("open", "high", "low", "close"):
         df[col] = df[col] * factor
     df["volume"] = (df["volume"] / factor).round().astype("int64")
