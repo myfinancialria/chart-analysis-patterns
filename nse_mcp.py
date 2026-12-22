@@ -314,6 +314,45 @@ def fetch_history(symbols: list[str], days: int) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
+INDEX_TOOL = "get_index_history"
+
+
+def fetch_index(name: str, months: int = 12) -> pd.DataFrame | None:
+    """Daily OHLCV for one NSE index (official name, case-insensitive)."""
+    resp = _call(INDEX_TOOL, {"indexName": name, "months": months, "endDate": "today"})
+    if resp.get("error") and resp.get("similar_indices"):
+        resp = _call(INDEX_TOOL, {"indexName": resp["similar_indices"][0],
+                                  "months": months, "endDate": "today"})
+    data = resp.get("data") or []
+    if not data:
+        return None
+    df = pd.DataFrame(data)
+    keep = [k for k in ("date", "open", "high", "low", "close", "volume") if k in df]
+    df = df[keep].copy()
+    df.insert(0, "index", name)
+    return df
+
+
+def fetch_index_history(names: list[str], months: int = 12) -> pd.DataFrame:
+    """Long-format history for many indices; missing ones are skipped with a note."""
+    frames, missing = [], []
+    workers = int(os.getenv("NSE_MCP_WORKERS", "2"))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {pool.submit(fetch_index, n, months): n for n in names}
+        for fut in as_completed(futs):
+            try:
+                df = fut.result()
+            except Exception:
+                df = None
+            if df is None or df.empty:
+                missing.append(futs[fut])
+            else:
+                frames.append(df)
+    if missing:
+        print(f"  {len(missing)} indices unavailable: {', '.join(sorted(missing)[:8])}")
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
 if __name__ == "__main__":  # quick connectivity check: python nse_mcp.py RELIANCE
     from dotenv import load_dotenv
     load_dotenv()
