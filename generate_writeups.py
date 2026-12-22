@@ -34,7 +34,7 @@ HERE = Path(__file__).parent
 CACHE_DIR = HERE / "cache"
 CACHE_PATH = CACHE_DIR / "writeups_cache.json"
 USAGE_PATH = CACHE_DIR / "ai_usage.json"
-PROMPT_VERSION = "patterns-v1"
+PROMPT_VERSION = "patterns-v2"
 BUDGET_SECS = float(os.getenv("AI_WRITEUP_BUDGET_SECS", "420"))
 
 SYSTEM = (
@@ -155,11 +155,30 @@ def signal_facts(r) -> dict:
     if _nz(vc):
         f["forming_volume_now_vs_start_ratio"] = round(float(vc), 2)
     tu, tl = r.get("pct_to_upper"), r.get("pct_to_lower")
-    if _nz(tu):
-        f["pct_to_resistance_line"] = round(float(tu), 2)
-    if _nz(tl):
-        f["pct_to_support_line"] = round(float(tl), 2)
+    position = price_position(float(tu) if _nz(tu) else None, float(tl) if _nz(tl) else None)
+    if position:
+        f["price_position"] = position
     return f
+
+
+def price_position(to_res: float | None, to_sup: float | None) -> str:
+    """Where price sits, in words. Models misread bare percentages (calling 0.5% "far"
+    and 5% "close"), so the comparison is made here rather than left to them.
+    Positive = price is still inside that line; negative = it has crossed it."""
+    parts = []
+    if to_res is not None:
+        parts.append(f"{abs(to_res):.1f}% {'below' if to_res >= 0 else 'above'} the resistance line")
+    if to_sup is not None:
+        parts.append(f"{abs(to_sup):.1f}% {'above' if to_sup >= 0 else 'below'} the support line")
+    text = "Price is " + " and ".join(parts) if parts else ""
+    if to_res is not None and to_sup is not None and to_res >= 0 and to_sup >= 0:
+        near, far = sorted((to_res, to_sup))
+        line = "resistance" if to_res < to_sup else "support"
+        if far <= 1.5 * near:
+            text += ", so it is roughly midway between them"
+        else:
+            text += f", so it is {'much ' if far >= 3 * near else ''}closer to {line}"
+    return text and text + "."
 
 
 def _prompt(facts: dict) -> str:
@@ -170,7 +189,9 @@ def _prompt(facts: dict) -> str:
         "and whether volume is CONFIRMING the move — a breakout on a big volume surge is "
         "far more convincing, while a quiet squeeze where volume dries up often comes "
         "just before a strong move. Write 3-5 short sentences or bullets, then one short "
-        "honest risk. No buy/sell advice. Use only these facts:\n\n"
+        "honest risk. No buy/sell advice. Use only these facts. "
+        "If price_position is given, describe where the price is exactly as it says and "
+        "do not reinterpret the distances:\n\n"
         + json.dumps(facts, ensure_ascii=False, indent=2)
     )
 
