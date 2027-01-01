@@ -1,7 +1,7 @@
 {
   "status": "success",
   "workflow": "daily-scan",
-  "completed_at_utc": "2026-12-31T20:53:22.635469Z",
-  "completed_at_ist": "2027-01-01T02:23:22.635469+05:30",
-  "dashboard_as_of": "2026-12-31"
+  "completed_at_utc": "2027-01-01T21:12:21.045358Z",
+  "completed_at_ist": "2027-01-02T02:42:21.045358+05:30",
+  "dashboard_as_of": "2027-01-01"
 }
